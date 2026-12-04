@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="head"><div class="title"><h1>Settings</h1></div></div>
+
+<form method="post" class="form">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+
+  <div class="section">
+    <h2>Email</h2>
+    <div class="grid">
+      <div class="full">
+        <label for="EMAIL_BACKEND">Send with</label>
+        <select id="EMAIL_BACKEND" name="EMAIL_BACKEND">
+          <option value="gmail" {{ 'selected' if cfg.EMAIL_BACKEND == 'gmail' }}>Gmail</option>
+          <option value="test" {{ 'selected' if cfg.EMAIL_BACKEND == 'test' }}>Test mode: nothing is sent</option>
+          {% if cfg.EMAIL_BACKEND not in ('gmail', 'test') %}<option value="{{ cfg.EMAIL_BACKEND }}" selected>{{ cfg.EMAIL_BACKEND }} (server config)</option>{% endif %}
+        </select>
+        {% if cfg.EMAIL_BACKEND == 'test' %}<p class="hint">Emails that would have been sent are under <a href="{{ url_for('admin.test_emails') }}">Test emails</a>.</p>{% endif %}
+      </div>
+      <div class="full"><label for="GMAIL_ADDRESS">Gmail address</label>
+        <input id="GMAIL_ADDRESS" name="GMAIL_ADDRESS" type="email" value="{{ cfg.GMAIL_ADDRESS }}" placeholder="personnel.orchestra@gmail.com" autocomplete="off"></div>
+      <div class="full"><label for="GMAIL_APP_PASSWORD">App password</label>
+        <input id="GMAIL_APP_PASSWORD" name="GMAIL_APP_PASSWORD" type="password" autocomplete="new-password"
+               placeholder="{{ '•••• saved (leave blank to keep)' if has_password else 'xxxx xxxx xxxx xxxx' }}">
+        {% if has_password %}<label class="check hint" style="margin-top:6px"><input type="checkbox" name="forget_password"> Forget the saved password</label>{% endif %}
+      </div>
+    </div>
+    <details style="margin-top:12px">
+      <summary class="small" style="cursor:pointer;color:var(--accent)">How to get an app password</summary>
+      <ol class="steps">
+        <li>Use the Gmail account invitations should come from. A separate one just for personnel keeps things tidy.</li>
+        <li>Turn on <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">2-Step Verification</a>.</li>
+        <li>Open <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App passwords</a>, name it "Orchestra Personnel", press Create.</li>
+        <li>Paste the 16-letter password above, Save, then send a test email.</li>
+      </ol>
+      <p class="hint">Gmail allows about 500 emails a day. Replies are read every 2 minutes while the program is open. Unclear ones wait in Inbox.</p>
+    </details>
+  </div>
+
+  <div class="section">
+    <h2>Organization</h2>
+    <div class="grid two">
+      <div><label for="ORG_NAME">Orchestra name</label><input id="ORG_NAME" name="ORG_NAME" value="{{ cfg.ORG_NAME }}"></div>
+      <div><label for="SENDER_NAME">Sign emails as</label><input id="SENDER_NAME" name="SENDER_NAME" value="{{ cfg.SENDER_NAME }}" placeholder="Jane Doe, Personnel Manager"></div>
+      <div><label for="TIMEZONE">Time zone</label>
+        <select id="TIMEZONE" name="TIMEZONE">{% for tz in timezones %}<option value="{{ tz }}" {{ 'selected' if cfg.TIMEZONE == tz }}>{{ tz.split('/')[-1].replace('_', ' ') }}</option>{% endfor %}</select></div>
+      <div><label for="ROAD_FACTOR">Road factor</label><input id="ROAD_FACTOR" name="ROAD_FACTOR" inputmode="decimal" value="{{ cfg.ROAD_FACTOR }}" title="Straight-line miles × this = estimated driving miles"></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Contacts</h2>
+    <p class="hint" style="margin:-6px 0 10px">Listed at the bottom of every invitation and confirmation.</p>
+    <div class="rows" id="contacts">
+      <div class="rw contact colhead"><span>Name</span><span>Role</span><span>Email</span><span>Phone</span><span></span></div>
+      {% for c in (contacts or [{'name': '', 'role': '', 'email': '', 'phone': ''}]) %}
+      <div class="rw contact">
+        <input name="contact_name" value="{{ c.name }}" placeholder="Jane Doe" aria-label="Name">
+        <input name="contact_role" value="{{ c.role }}" placeholder="Personnel Manager" aria-label="Role">
+        <input name="contact_email" type="email" value="{{ c.email }}" placeholder="jane@example.org" aria-label="Email">
+        <input name="contact_phone" value="{{ c.phone }}" placeholder="(555) 123-4567" aria-label="Phone">
+        <button type="button" class="rm" title="Remove" aria-label="Remove">×</button>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="addrow"><button type="button" class="link small" id="add-contact">+ Add contact</button></p>
+  </div>
+
+  <div class="actions-bar"><button class="btn">Save</button></div>
+</form>
+
+<div class="form" style="margin-top:34px">
+  <div class="section" style="border-top:1px solid var(--line);padding-top:20px">
+    <h2>Send a test email</h2>
+    <form method="post" action="{{ url_for('admin.settings_test_email') }}" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <input name="to" type="email" placeholder="{{ cfg.GMAIL_ADDRESS or 'you@example.com' }}" style="max-width:280px" aria-label="Send test to">
+      <button class="btn secondary">Send</button>
+    </form>
+  </div>
+  <div class="section" id="updates">
+    <h2>Updates</h2>
+    <div class="row"><p class="small muted grow">Version {{ version }}.
+      {% if not update %}Only the installed app updates itself.
+      {% elif update.state == 'ready' %}Version {{ update.latest }} is downloaded and installs when you close the app.
+      {% elif update.state == 'downloading' %}Downloading version {{ update.latest }}…
+      {% elif update.state == 'checking' %}Checking…
+      {% elif update.state == 'current' %}This is the newest version.
+      {% elif update.state == 'error' %}Couldn't check for updates ({{ update.error }}). It tries again later.
+      {% else %}New versions download by themselves and install when you close the app.{% endif %}</p>
+      {% if update %}<form method="post" action="{{ url_for('admin.update_check') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="btn secondary">Check now</button></form>{% endif %}</div>
+  </div>
+  <div class="section">
+    <h2>Backup</h2>
+    <div class="row"><p class="small muted grow">Everything is stored on this computer only.</p>
+      <a class="btn secondary" href="{{ url_for('admin.settings_backup') }}">Download backup</a></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var box = document.getElementById('contacts');
+  document.getElementById('add-contact').addEventListener('click', function () {
+    var rows = box.querySelectorAll('.rw:not(.colhead)');
+    var row = rows[rows.length - 1].cloneNode(true);
+    row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+    box.appendChild(row);
+    row.querySelector('input').focus();
+  });
+  box.addEventListener('click', function (e) {
+    if (!e.target.classList.contains('rm')) return;
+    var row = e.target.closest('.rw');
+    if (box.querySelectorAll('.rw:not(.colhead)').length > 1) row.remove();
+    else row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+  });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% if program %}
+REPERTOIRE
+{% for row in program %}{% set p = row.piece %}
+{{ loop.index }}. {{ p.label }}{% if p.instrumentation %}
+   {{ p.instrumentation }}{% endif %}
+   {% if row.playing %}Playing: {{ slot.instrument }}{% else %}Not playing in this piece{% endif %}
+{% endfor %}{% elif concert.repertoire %}
+REPERTOIRE
+{{ concert.repertoire }}
+{% endif %}
+SCHEDULE{% if concert.services %} ({{ concert.schedule_summary }}){% endif %}
+{% if concert.services %}{% for s in concert.services %}
+{{ s.day.strftime('%A') }}, {{ s.day|monthday }}{% if s.start_time %}, {{ s|timerange }}{% endif %} - {{ s.kind_label }}{% set where = s.place or venue_line %}{% if where %}
+   {{ where }}{% endif %}{% if s.memo %}
+   {{ s.memo }}{% endif %}
+{% endfor %}{% else %}
+{{ concert.date|longdate }}{% if venue_line %}
+{{ venue_line }}{% endif %}
+{% endif %}{% if concert.links %}
+LINKS
+{% for l in concert.links %}{{ l.name or l.url }}: {{ l.url }}{% if l.note %} ({{ l.note }}){% endif %}
+{% endfor %}{% endif %}{% if contacts %}
+CONTACTS
+{% for c in contacts %}{{ c.name }}{% if c.role %}, {{ c.role }}{% endif %}{% if c.email %} - {{ c.email }}{% endif %}{% if c.phone %} - {{ c.phone }}{% endif %}
+{% endfor %}{% endif %}

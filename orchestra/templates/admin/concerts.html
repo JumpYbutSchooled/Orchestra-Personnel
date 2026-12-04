@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Concerts{% endblock %}
+{% block content %}
+<div class="head">
+  <div class="title"><h1>Concerts</h1></div>
+  {% if upcoming or past %}<a class="btn quiet" href="{{ url_for('admin.payroll_export') }}" title="Every accepted player across all concerts, with totals per player">Export payroll</a>{% endif %}
+  <a class="btn" href="{{ url_for('admin.concert_new') }}">New concert</a>
+</div>
+
+{% macro row(c) %}
+  {% set s = summaries[c.id] %}
+  <a class="item" href="{{ url_for('admin.concert', concert_id=c.id) }}">
+    <div class="main">
+      <div class="name">{{ c.name }}</div>
+      <div class="meta">{{ c.date|longdate }}</div>
+    </div>
+    <span class="small num muted" title="{{ s.accepted }} confirmed, {{ s.pending }} waiting, {{ s.needed }} needed">{{ s.accepted }}/{{ s.needed }}</span>
+    <div class="bar">
+      {% if s.needed %}
+      <span class="a" style="width:{{ (100 * s.accepted / s.needed)|round(1) }}%"></span>
+      <span class="w" style="width:{{ (100 * s.pending / s.needed)|round(1) }}%"></span>
+      {% endif %}
+    </div>
+  </a>
+{% endmacro %}
+
+{% if upcoming %}
+  <div class="list">{% for c in upcoming %}{{ row(c) }}{% endfor %}</div>
+{% else %}
+  <p class="empty">No upcoming concerts.{% if not past %} Add your players, then create a concert. Invitations go out when you save it.{% endif %}</p>
+{% endif %}
+
+{% if past %}
+  <details style="margin-top:28px">
+    <summary class="muted small" style="cursor:pointer">Past concerts ({{ past|length }})</summary>
+    <div class="list" style="margin-top:10px">{% for c in past %}{{ row(c) }}{% endfor %}</div>
+  </details>
+{% endif %}
+{% endblock %}

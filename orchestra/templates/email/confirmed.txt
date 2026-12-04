@@ -1,0 +1,10 @@
+Hello {{ player.name }},
+
+You're confirmed on {{ slot.instrument }} for {{ concert.name }}{% if not concert.services %} on {{ concert.date|longdate }}{% endif %}.
+
+Pay: {{ pay.total|money }}{% if pay.mileage_pay > 0 %} ({{ pay.base_pay|money }} fee + {{ pay.mileage_pay|money }} mileage){% endif %}
+{% include "email/_details.txt" %}
+If something changes and you can't make it, please let us know as soon as you can.
+
+Thanks,
+{{ signature }}

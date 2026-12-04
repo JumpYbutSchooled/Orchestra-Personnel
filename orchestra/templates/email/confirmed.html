@@ -1,0 +1,17 @@
+<!doctype html>
+<html><body style="margin:0;padding:24px;background:#f5f3ef;font-family:Georgia,'Times New Roman',serif;color:#222">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border:1px solid #e2ddd3;border-radius:6px">
+<tr><td style="padding:28px 32px">
+  <p style="margin:0 0 4px;font:12px/1.4 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#8a7f6a">{{ org_name }}</p>
+  <h1 style="margin:0 0 16px;font-size:25px;font-weight:normal">You're confirmed</h1>
+  <p style="margin:0 0 16px;font-size:16px;line-height:1.5">Hello {{ player.name }}, you're on <strong>{{ slot.instrument }}</strong> for <strong>{{ concert.name }}</strong>{% if not concert.services %} on <strong>{{ concert.date|longdate }}</strong>{% endif %}.</p>
+  <p style="margin:0;font:14px/1.6 Arial,sans-serif">Pay: <strong>{{ pay.total|money }}</strong>{% if pay.mileage_pay > 0 %} <span style="color:#6b6457">({{ pay.base_pay|money }} fee + {{ pay.mileage_pay|money }} mileage)</span>{% endif %}</p>
+
+  {% include "email/_details.html" %}
+
+  <p style="margin:24px 0 0;font:13px/1.5 Arial,sans-serif;color:#6b6457">If something changes and you can't make it, please reply to this email as soon as you can.</p>
+  <p style="margin:14px 0 0;font-size:15px">{{ signature }}</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>

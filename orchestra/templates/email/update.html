@@ -1,0 +1,30 @@
+<!doctype html>
+<html><body style="margin:0;padding:24px;background:#f5f3ef;font-family:Georgia,'Times New Roman',serif;color:#222">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border:1px solid #e2ddd3;border-radius:6px">
+<tr><td style="padding:28px 32px">
+  {% if test_copy %}
+  <div style="margin:0 0 20px;padding:10px 14px;background:#fbf1dc;border:1px solid #ecd9a8;border-radius:4px;font:13px/1.5 Arial,sans-serif;color:#6b4a00"><strong>Test copy.</strong> This is what {{ player.name }} ({{ slot.instrument }}) will get. Nothing was sent to players, and the buttons in this copy don't do anything.</div>
+  {% endif %}
+  <p style="margin:0 0 4px;font:12px/1.4 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#8a7f6a">{{ org_name }} · Message</p>
+  <h1 style="margin:0 0 6px;font-size:25px;font-weight:normal">{{ concert.name }}</h1>
+  <p style="margin:0 0 18px;font:14px/1.5 Arial,sans-serif;color:#6b6457">{% if concert.services %}{{ concert.schedule_summary }} · {{ concert.services[0].day|monthday }}{% if concert.last_day != concert.services[0].day %} – {{ concert.last_day|monthday }}{% endif %}, {{ concert.last_day.year }}{% else %}{{ concert.date|longdate }}{% endif %}{% if concert.venue_name %} · {{ concert.venue_name }}{% endif %}</p>
+
+  <p style="margin:0 0 12px;font-size:16px;line-height:1.5">Hello {{ player.name }},</p>
+  <div style="margin:0 0 18px;padding:14px 16px;background:#f8f6f1;border-left:3px solid #8a7f6a;font:15px/1.55 Arial,sans-serif;color:#333;white-space:pre-line">{{ update.body }}</div>
+  <p style="margin:0 0 4px;font-size:15px">{{ signature }}</p>
+
+  {% if waiting %}
+  <div style="margin-top:22px;padding:16px;border:1px solid #e2ddd3;border-radius:6px">
+    <p style="margin:0 0 12px;font:14px/1.5 Arial,sans-serif">We're still waiting for your answer on <strong>{{ slot.instrument }}</strong>{% if deadline %} (by <strong>{{ deadline|localdt }}</strong>){% endif %}.</p>
+    <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+      <td style="padding-right:12px"><a href="{{ accept_url }}" style="display:inline-block;padding:12px 26px;background:#2f6b3a;color:#fff;text-decoration:none;border-radius:4px;font:bold 15px Arial,sans-serif">Yes, I'll play</a></td>
+      <td><a href="{{ decline_url }}" style="display:inline-block;padding:12px 26px;background:#fff;color:#8b2c2c;text-decoration:none;border:1px solid #8b2c2c;border-radius:4px;font:bold 15px Arial,sans-serif">No, I can't</a></td>
+    </tr></table>
+  </div>
+  {% endif %}
+
+  {% if update.include_details %}{% include "email/_details.html" %}{% endif %}
+</td></tr></table>
+</td></tr></table>
+</body></html>

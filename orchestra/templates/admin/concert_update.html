@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Email an update · {{ concert.name }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('admin.concert', concert_id=concert.id) }}">← {{ concert.name }}</a>
+<div class="head"><div class="title"><h1>Email an update</h1>
+  <div class="sub">A message to this concert's players, e.g. a change to the rehearsal order. Replies come to your Gmail.</div></div></div>
+
+{% set chosen = form.getlist('audience') %}
+<form method="post" class="form" id="uform">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+
+  <div class="section">
+    <h2>Who gets it</h2>
+    {% for key, label in audiences.items() %}
+    <label class="check" style="margin-bottom:6px"><input type="checkbox" name="audience" value="{{ key }}" {{ 'checked' if key in chosen }}>
+      {{ label }} <span class="faint" data-total="{{ key }}"></span></label>
+    {% endfor %}
+    <div style="max-width:260px;margin-top:10px">
+      <label for="instrument">Instrument</label>
+      <select id="instrument" name="instrument">
+        <option value="">Every instrument</option>
+        {% for name in instruments %}<option value="{{ name }}" {{ 'selected' if form.get('instrument') == name }}>{{ name }}</option>{% endfor %}
+      </select>
+    </div>
+    <p class="hint" id="reach" style="margin-top:10px"></p>
+    <p class="hint">Players still deciding also get the Yes / No buttons and their reply-by time.</p>
+  </div>
+
+  <div class="section">
+    <div class="grid">
+      <div class="full"><label for="subject">Subject</label><input id="subject" name="subject" value="{{ form.get('subject','') }}"></div>
+      <div class="full"><label for="body">Message</label>
+        <textarea id="body" name="body" rows="7" required placeholder="An update on tomorrow morning's rehearsal order: we'll rehearse movements 1 & 2, then 3 (around 11am), before moving on to the Thomas. See you in the morning!">{{ form.get('body','') }}</textarea></div>
+      <label class="check full"><input type="checkbox" name="include_details" value="1" {{ 'checked' if form.get('include_details') }}>
+        Include the repertoire, schedule, links and contacts below the message</label>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Check it first</h2>
+    <div class="row">
+      <input name="test_to" type="email" value="{{ form.get('test_to','') }}" placeholder="you@example.com" aria-label="Send the test copy to" style="max-width:280px">
+      <button class="btn secondary" name="action" value="test" id="test">Send me a test copy</button>
+    </div>
+    <p class="hint">Emails you exactly what one of the players above will get, marked TEST. Nothing goes to players, and its buttons don't do anything.</p>
+  </div>
+
+  <div class="actions-bar">
+    <button class="btn lg" name="action" value="send" id="send">Send update</button>
+    <a class="btn quiet" href="{{ url_for('admin.concert', concert_id=concert.id) }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var counts = {{ counts|tojson }};
+  var form = document.getElementById('uform');
+  function total(aud, inst) {
+    var c = counts[aud] || {}, n = 0;
+    Object.keys(c).forEach(function (k) { if (!inst || k === inst) n += c[k]; });
+    return n;
+  }
+  function refresh() {
+    var inst = form.instrument.value, n = 0;
+    form.querySelectorAll('[data-total]').forEach(function (s) {
+      var t = total(s.dataset.total, inst);
+      s.textContent = '(' + t + ')';
+    });
+    form.querySelectorAll('[name=audience]:checked').forEach(function (b) { n += total(b.value, inst); });
+    document.getElementById('reach').textContent = n ? 'Goes to ' + n + ' player' + (n === 1 ? '' : 's') + '.' : 'Nobody matches this choice.';
+    document.getElementById('send').disabled = !n;
+    document.getElementById('test').disabled = !n;
+  }
+  form.addEventListener('change', refresh);
+  refresh();
+})();
+</script>
+{% endblock %}

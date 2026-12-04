@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ concert.name }}{% endblock %}
+{% block header %}{% endblock %}
+{% block content %}
+<div class="solo">
+  <div class="box">
+    <p class="eyebrow">{{ org_name }}</p>
+    {% if outcome == 'accepted' %}
+      <h1>You're in!</h1>
+      <p>Thanks, {{ player.name.split()[0] }}. You're confirmed on {{ slot.instrument }} for <b>{{ concert.name }}</b> on {{ concert.date|longdate }}. A confirmation email is on its way.</p>
+      <p class="muted">Pay: {{ pay.total|money }}</p>
+    {% elif outcome == 'declined' %}
+      <h1>Thanks for letting us know</h1>
+      <p>We've noted that you can't play {{ concert.name }}. We hope to see you next time, {{ player.name.split()[0] }}.</p>
+    {% elif outcome == 'expired' %}
+      <h1>This invitation has expired</h1>
+      <p>Sorry, {{ player.name.split()[0] }}: the reply deadline passed, so the spot has gone to the next player.</p>
+    {% elif outcome == 'already_accepted' %}
+      <h1>You've already accepted</h1>
+      <p>You're on the roster for {{ concert.name }}. If you can no longer play, please contact the personnel manager directly.</p>
+    {% elif outcome == 'already_declined' %}
+      <h1>You've already declined</h1>
+      <p>We've already recorded that you can't play {{ concert.name }}.</p>
+    {% else %}
+      <h1>This invitation is closed</h1>
+      <p>The reply deadline for {{ concert.name }} has passed.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

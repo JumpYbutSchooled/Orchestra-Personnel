@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% block title %}Players{% endblock %}
+{% block content %}
+<div class="head">
+  <div class="title"><h1>Players</h1>
+    <div class="sub">{{ total }} on {{ groups|length }} list{{ 's' if groups|length != 1 }} · rank 1 is asked first</div></div>
+  {% if total %}<input class="search" id="q" type="search" placeholder="Search" aria-label="Search players">{% endif %}
+  {% if not pf %}<button class="btn secondary" type="button" data-toggle="file-panel">Excel file</button>{% endif %}
+  <button class="btn" type="button" data-toggle="add-panel">Add player</button>
+</div>
+
+{% if pf %}
+<div class="filebar {{ 'bad' if pf.error else ('warn' if pf.pending and pf.wait else '') }}">
+  <div class="fb-main">
+    <div><span class="live-dot" aria-hidden="true"></span><b>Live file:</b> {{ pf.name }} <span class="muted small" title="{{ pf.path }}">in {{ pf.folder }}</span></div>
+    <div class="small fb-state">
+      {% if pf.error %}{{ pf.error }}
+      {% elif pf.pending and pf.wait %}Waiting to update the file. {{ pf.wait }}
+      {% elif pf.pending %}Saving to the file…
+      {% else %}In step{% if pf.synced %} · last synced {{ pf.synced|shortdt }}{% endif %}. Edit here or in Excel; the other side follows within a few seconds.{% endif %}
+    </div>
+    {% if pf.report %}
+    <details class="small fb-report"><summary>Last read from the file {{ pf.report.at|shortdt }}: {{ pf.report.summary }}{% if pf.report.problems %}, {{ pf.report.problems }} row{{ 's' if pf.report.problems != 1 }} with a problem{% endif %}</summary>
+      <ul>{% for line in pf.report.lines %}<li>{{ line }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+  </div>
+  <div class="row">
+    <form method="post" action="{{ url_for('admin.players_file_open') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="btn secondary sm">Open in Excel</button></form>
+    <form method="post" action="{{ url_for('admin.players_file_sync') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="btn quiet sm">Check now</button></form>
+    <form method="post" action="{{ url_for('admin.players_file_unlink') }}"><input type="hidden" name="csrf" value="{{ csrf_token }}"><button class="btn quiet sm" title="Stop keeping the file in step. Nothing is deleted.">Unlink</button></form>
+  </div>
+</div>
+<div class="notice warn" id="pf-changed" hidden><span>The players file changed. <a href="">Reload</a> to see it.</span></div>
+{% endif %}
+
+<datalist id="inst-list">{% for name, n in instruments %}<option value="{{ name }}">{% endfor %}</datalist>
+
+<form class="panel" id="add-panel" method="post" action="{{ url_for('admin.player_add') }}" hidden>
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+  <div class="grid five">
+    <div><label for="p-name">Name</label><input id="p-name" name="name" required></div>
+    <div><label for="p-inst">Instrument</label><input id="p-inst" name="instrument" list="inst-list" required></div>
+    <div><label for="p-email">Email</label><input id="p-email" name="email" type="email" required></div>
+    <div><label for="p-zip">Home zip</label><input id="p-zip" name="home_zip" inputmode="numeric" maxlength="10"></div>
+    <div><label for="p-rank">Rank</label><input id="p-rank" name="priority_rank" type="number" min="1" placeholder="Last"></div>
+  </div>
+  <div class="row" style="margin-top:14px"><button class="btn">Add</button><button class="btn quiet" type="button" data-toggle="add-panel">Cancel</button></div>
+</form>
+
+{% if not pf %}
+<div class="panel" id="file-panel" {% if total %}hidden{% endif %}>
+  <h2>Keep your players in an Excel file</h2>
+  <p class="small muted" style="margin:-4px 0 14px">Link a spreadsheet once and it stays in step both ways: change players here and the file is updated; change the file in Excel and save, and this page follows within a few seconds.</p>
+  <ol class="steps">
+    <li><div><b>Download the template.</b> It has the right columns{% if total %}, already filled in with your {{ total }} players{% endif %}.
+      <div class="hint">Save it somewhere you'll keep it, like Documents (not Downloads).</div></div>
+      <a class="btn secondary" id="dl-template" href="{{ url_for('admin.player_template') }}">Download template</a></li>
+    <li><div><b>Fill it in</b> in Excel and save it: one row per player, with instrument, rank, name, email and home zip.</div></li>
+    <li><div><b>Link it.</b> Pick the file you saved. Its players are added here, and from then on it's live.
+      <div class="hint" id="saved-note" hidden>Saved to <span id="saved-path"></span>.</div></div>
+      <form method="post" action="{{ url_for('admin.players_file_link') }}" id="link-form" class="row">
+        <input type="hidden" name="csrf" value="{{ csrf_token }}">
+        <span id="manual-path" class="row" hidden><input name="path" id="link-path" placeholder="C:\Users\you\Documents\Players.xlsx" style="width:340px" aria-label="Path to the players file"><button class="btn">Link</button></span>
+        <button class="btn" type="button" id="choose-file">Link file…</button>
+      </form></li>
+  </ol>
+  <form method="post" action="{{ url_for('admin.player_import') }}" enctype="multipart/form-data" class="row once">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <span class="small muted">Or just import a file once, without linking it (Excel or CSV):</span>
+    <input type="file" name="file" accept=".xlsx,.xlsm,.csv" required style="max-width:300px">
+    <button class="btn secondary sm">Import</button>
+    {% if total %}<a class="btn quiet sm" href="{{ url_for('admin.players_export') }}">Export to Excel</a>{% endif %}
+  </form>
+</div>
+{% endif %}
+
+{% for group in groups %}
+{% set first = group[0] %}
+<section class="group" id="i-{{ first.instrument_key }}">
+  <div class="group-head"><h3>{{ first.instrument }}</h3><span class="muted small">{{ group|selectattr('active')|list|length }}</span></div>
+  <div class="scroll">
+  <table class="pl">
+    <colgroup><col class="c-rk"><col class="c-name"><col class="c-email"><col class="c-zip"><col class="c-act"></colgroup>
+    <tbody>
+    {% for p in group %}
+      <tr class="prow {{ '' if p.active else 'off' }}" data-q="{{ (p.name ~ ' ' ~ p.email)|lower }}">
+        <td class="rk num">{{ p.priority_rank }}</td>
+        <td>{{ p.name }}{% if not p.active %} <span class="pill muted">inactive</span>{% endif %}</td>
+        <td class="email">{{ p.email }}</td>
+        <td class="num small">{% if not p.home_zip %}<span class="pill warn" title="No mileage is paid without a zip">no zip</span>{% elif p.id in unknown_zip %}{{ p.home_zip }} <span class="pill warn">unknown</span>{% else %}<span class="muted">{{ p.home_zip }}</span>{% endif %}</td>
+        <td class="act"><button class="link small" type="button" data-edit="e-{{ p.id }}">Edit</button></td>
+      </tr>
+      <tr class="edit-row" id="e-{{ p.id }}" hidden>
+        <td colspan="5">
+          <form method="post" action="{{ url_for('admin.player_edit', player_id=p.id) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token }}">
+            <div class="grid five">
+              <div><label>Name</label><input name="name" value="{{ p.name }}" required></div>
+              <div><label>Instrument</label><input name="instrument" value="{{ p.instrument }}" list="inst-list" required></div>
+              <div><label>Email</label><input name="email" type="email" value="{{ p.email }}" required></div>
+              <div><label>Home zip</label><input name="home_zip" value="{{ p.home_zip or '' }}"></div>
+              <div><label>Rank</label><input name="priority_rank" type="number" min="1" value="{{ p.priority_rank }}"></div>
+            </div>
+            <div class="row" style="margin-top:12px">
+              <label class="check"><input type="checkbox" name="active" {{ 'checked' if p.active }}> Active</label>
+              <span class="grow"></span>
+              <button class="btn danger sm" formaction="{{ url_for('admin.player_delete', player_id=p.id) }}">Delete</button>
+              <button class="btn quiet sm" type="button" data-edit="e-{{ p.id }}">Cancel</button>
+              <button class="btn sm">Save</button>
+            </div>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% else %}
+<p class="empty">No players yet. {% if pf %}Add them to {{ pf.name }} in Excel, or here one at a time.{% else %}Start with the Excel template above, or add players one at a time.{% endif %}</p>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('[data-toggle]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var el = document.getElementById(b.dataset.toggle);
+    el.hidden = !el.hidden;
+    document.querySelectorAll('.panel').forEach(function (p) { if (p !== el) p.hidden = true; });
+    if (!el.hidden) { var f = el.querySelector('input:not([type=hidden])'); if (f) f.focus(); }
+  });
+});
+document.querySelectorAll('[data-edit]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var row = document.getElementById(b.dataset.edit);
+    row.hidden = !row.hidden;
+    row.previousElementSibling.classList.toggle('editing', !row.hidden);
+  });
+});
+function desktop() { return window.pywebview && window.pywebview.api; }
+var dl = document.getElementById('dl-template');
+if (dl) dl.addEventListener('click', function (e) {
+  var api = desktop();
+  if (!api || !api.save_players_template) return;          // in a browser: a normal download
+  e.preventDefault();
+  api.save_players_template().then(function (res) {
+    if (!res) return;
+    if (res.error) { alertNote(res.error); return; }
+    document.getElementById('saved-path').textContent = res;
+    document.getElementById('saved-note').hidden = false;
+    document.getElementById('link-path').value = res;
+    document.getElementById('choose-file').textContent = 'Link this file';
+    document.getElementById('choose-file').dataset.saved = '1';
+  });
+});
+function alertNote(msg) {
+  var n = document.getElementById('saved-note');
+  n.textContent = msg; n.hidden = false; n.classList.add('warnings');
+}
+var choose = document.getElementById('choose-file');
+if (choose) choose.addEventListener('click', function () {
+  var api = desktop(), path = document.getElementById('link-path');
+  if (choose.dataset.saved && path.value) { document.getElementById('link-form').submit(); return; }
+  if (api && api.choose_players_file) {
+    api.choose_players_file().then(function (p) {
+      if (p) { path.value = p; document.getElementById('link-form').submit(); }
+    });
+  } else {                                                  // in a browser: type the path
+    document.getElementById('manual-path').hidden = false;
+    choose.hidden = true;
+    path.focus();
+  }
+});
+{% if pf %}
+(function () {
+  var seen = {{ {'changes': pf.changes, 'pending': pf.pending, 'wait': pf.wait, 'error': pf.error}|tojson }};
+  function busy() {
+    var a = document.activeElement;
+    return document.querySelector('.edit-row:not([hidden]), .panel:not([hidden])') ||
+           (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== 'q' && a.value);
+  }
+  setInterval(function () {
+    fetch('{{ url_for("admin.players_file_status") }}', {credentials: 'same-origin'})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (s) {
+        if (!s) return;
+        if (!s.linked || s.changes !== seen.changes || s.pending !== seen.pending || s.wait !== seen.wait || s.error !== seen.error) {
+          if (busy() || (document.getElementById('q') || {}).value) document.getElementById('pf-changed').hidden = false;
+          else location.reload();
+        }
+      }).catch(function () {});
+  }, 4000);
+})();
+{% endif %}
+var q = document.getElementById('q');
+if (q) q.addEventListener('input', function () {
+  var t = q.value.trim().toLowerCase();
+  document.querySelectorAll('.group').forEach(function (g) {
+    var any = false;
+    g.querySelectorAll('.prow').forEach(function (r) {
+      var hit = !t || r.dataset.q.indexOf(t) >= 0 || g.querySelector('h3').textContent.toLowerCase().indexOf(t) >= 0;
+      r.hidden = !hit;
+      if (!hit) r.nextElementSibling.hidden = true;
+      any = any || hit;
+    });
+    g.hidden = !any;
+  });
+});
+</script>
+{% endblock %}
