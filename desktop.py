@@ -233,7 +233,12 @@ def main(argv=None) -> int:
 
         from waitress import create_server
         server = create_server(app, host="127.0.0.1", port=port, threads=6)
-        threading.Thread(target=server.run, name="web", daemon=True).start()
+        def serve():
+            try:
+                server.run()
+            except OSError:         # closing the server while it waits (on a Mac: "Bad file descriptor")
+                log.debug("web server stopped")
+        threading.Thread(target=serve, name="web", daemon=True).start()
         base = f"http://127.0.0.1:{port}"
         _wait_until_up(base + "/static/style.css")
 
