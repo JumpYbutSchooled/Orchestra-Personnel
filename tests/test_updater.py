@@ -10,6 +10,13 @@ from orchestra import updater as up
 SETUP = b"MZ fake installer bytes" * 100
 
 
+@pytest.fixture(autouse=True)
+def windows_downloads(monkeypatch):
+    """These tests are about the Windows installer, whatever computer runs them."""
+    monkeypatch.setattr(up, "asset_kind", lambda: ("setup", ".exe"))
+    monkeypatch.setattr(up, "_is_mac", lambda: False)
+
+
 class Resp(io.BytesIO):
     def __enter__(self):
         return self
@@ -59,7 +66,7 @@ def test_same_version_is_current(tmp_path):
 
 @pytest.mark.parametrize("kw,msg", [
     ({"size": 5}, "expected 5"), ({"digest": "sha256:" + "0" * 64}, "checksum"),
-    ({"assets": []}, "no setup"), ({"fail": True}, "offline")])
+    ({"assets": []}, "no download"), ({"fail": True}, "offline")])
 def test_bad_downloads_and_offline_are_errors(tmp_path, kw, msg):
     u = up.Updater("1.3.0", tmp_path, opener=opener(**kw))
     assert u.check() == "error" and msg in u.error

@@ -8,5 +8,7 @@ pywebview==6.2.1
 python-dotenv
 waitress
 tzdata
+certifi
+keyring; sys_platform == "darwin"
 pytest
 # For Postgres, also install: psycopg[binary]

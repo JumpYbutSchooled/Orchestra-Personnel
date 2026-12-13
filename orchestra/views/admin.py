@@ -4,6 +4,7 @@ import hmac
 import os
 import re
 import secrets
+import sys
 from datetime import date, time, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
@@ -83,6 +84,7 @@ def _inject():
         session["csrf"] = secrets.token_urlsafe(24)
     ctx = {"csrf_token": session["csrf"], "org_name": current_app.config["ORG_NAME"],
            "auth_on": _auth_required(), "desktop": bool(current_app.config.get("DESKTOP_KEY")),
+           "mac": sys.platform == "darwin",
            "email_backend": current_app.config.get("EMAIL_BACKEND")}
     if request.endpoint and request.endpoint.startswith("admin.") and request.endpoint != "admin.login":
         ctx["email_problem"] = current_app.extensions["orchestra"].email_problem()
@@ -942,13 +944,19 @@ def players_file_open():
     path = player_file.linked_path()
     if path is None or not path.is_file():
         flash("The players file can't be found. Link it again.", "error")
-    elif not hasattr(os, "startfile"):
-        flash(f"Open it yourself: {path}", "warn")
-    else:
+    elif hasattr(os, "startfile"):
         try:
             os.startfile(str(path))           # noqa: S606 - the linked file, on this PC
         except OSError as e:
             flash(f"Couldn't open {path.name}: {e.strerror or e}", "error")
+    elif sys.platform == "darwin":
+        import subprocess
+        try:
+            subprocess.run(["open", str(path)], check=True, timeout=30)   # noqa: S603,S607 - opens it in Excel
+        except (OSError, subprocess.SubprocessError) as e:
+            flash(f"Couldn't open {path.name}: {e}", "error")
+    else:
+        flash(f"Open it yourself: {path}", "warn")
     return redirect(url_for("admin.players"))
 
 

@@ -48,6 +48,61 @@ setTimeout(function () {
   });
 }, 5000);
 </script>
+{% if mac and desktop %}
+<script>
+/* Mac: the app's window can't download files from the app itself (it would ask for them without
+   being logged in), so exports are fetched here and handed to the app, which asks where to save them. */
+(function () {
+  function isFile(url) { return /\.xlsx$/i.test(url.pathname) || url.pathname === '/settings/backup'; }
+  function note(msg, cat) {
+    var n = document.createElement('div');
+    n.className = 'notice ' + cat; n.textContent = msg;
+    var main = document.querySelector('main'); main.insertBefore(n, main.firstChild);
+    if (cat === 'ok') setTimeout(function () { n.remove(); }, 6000);
+  }
+  function nameOf(res, url) {
+    var cd = res.headers.get('Content-Disposition') || '';
+    var m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+    if (m) return decodeURIComponent(m[1]);
+    m = /filename="?([^";]+)"?/i.exec(cd);
+    return m ? m[1] : decodeURIComponent(url.pathname.split('/').pop());
+  }
+  function b64(buf) {
+    var s = '', bytes = new Uint8Array(buf);
+    for (var i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function fetchAndSave(url, opts, after) {
+    return fetch(url, Object.assign({credentials: 'same-origin'}, opts || {})).then(function (res) {
+      var type = res.headers.get('Content-Type') || '';
+      if (!res.ok || type.indexOf('text/html') === 0) { location.href = res.url; return; }   // a page, not a file
+      return res.arrayBuffer().then(function (buf) {
+        return window.pywebview.api.save_download(nameOf(res, new URL(res.url)), b64(buf));
+      }).then(function (saved) {
+        if (saved && saved.error) note(saved.error, 'error');
+        else if (saved) note('Saved to ' + saved, 'ok');
+        if (after) after();
+      });
+    }).catch(function (e) { note('Couldn\'t save it: ' + e, 'error'); });
+  }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || !window.pywebview || !window.pywebview.api) return;
+    var url = new URL(a.href, location.href);
+    if (url.origin !== location.origin || !isFile(url)) return;
+    e.preventDefault();
+    fetchAndSave(url.href);
+  });
+  document.addEventListener('submit', function (e) {
+    var btn = e.submitter, form = e.target;
+    if (!btn || btn.name !== 'then' || btn.value !== 'export' || !window.pywebview || !window.pywebview.api) return;
+    e.preventDefault();
+    var data = new FormData(form); data.append(btn.name, btn.value);
+    fetchAndSave(form.action || location.href, {method: 'POST', body: data}, function () { location.reload(); });
+  });
+})();
+</script>
+{% endif %}
 {% block scripts %}{% endblock %}
 </body>
 </html>

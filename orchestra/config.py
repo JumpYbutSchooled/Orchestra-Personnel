@@ -12,17 +12,24 @@ def installed() -> bool:
     return bool(getattr(sys, "frozen", False) or os.environ.get("ORCHESTRA_INSTALLED") == "1")
 
 
+def user_data_dir() -> Path:
+    """The desktop app's own data folder, kept across updates and uninstalling:
+    %APPDATA%\\Orchestra Personnel on Windows, ~/Library/Application Support/Orchestra Personnel on a Mac."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_NAME
+    return Path(os.environ.get("APPDATA") or str(Path.home())) / APP_NAME
+
+
 def data_dir() -> Path:
     """Where the database lives.
 
-    ORCHESTRA_DATA_DIR wins. The installed desktop app uses %APPDATA%\\Orchestra Personnel
-    (kept across reinstalls and updates); running from source uses ./instance.
+    ORCHESTRA_DATA_DIR wins. The installed desktop app uses user_data_dir(); running from
+    source uses ./instance.
     """
     if os.environ.get("ORCHESTRA_DATA_DIR"):
         return Path(os.environ["ORCHESTRA_DATA_DIR"])
     if installed():
-        base = os.environ.get("APPDATA") or str(Path.home())
-        return Path(base) / APP_NAME
+        return user_data_dir()
     return Path(__file__).resolve().parent.parent / "instance"
 
 

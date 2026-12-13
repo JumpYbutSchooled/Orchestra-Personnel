@@ -32,6 +32,30 @@ T0 = datetime(2030, 1, 10, 15, 0, 0)        # "now" in most tests (naive UTC)
 CONCERT_DATE = date(2030, 3, 1)
 
 
+class FakeKeychain:
+    """Stands in for the Mac Keychain, so tests on a Mac never touch the real one."""
+    def __init__(self):
+        self.items = {}
+
+    def set_password(self, service, account, value):
+        self.items[(service, account)] = value
+
+    def get_password(self, service, account):
+        return self.items.get((service, account))
+
+    def delete_password(self, service, account):
+        self.items.pop((service, account), None)
+
+
+@pytest.fixture(autouse=True)
+def fake_keychain(monkeypatch):
+    from orchestra import secret_box
+    kc = FakeKeychain()
+    monkeypatch.setattr(secret_box, "_keychain", lambda: kc)
+    monkeypatch.setattr(secret_box, "_cache", {})
+    return kc
+
+
 @pytest.fixture
 def mailer():
     return MemoryBackend()

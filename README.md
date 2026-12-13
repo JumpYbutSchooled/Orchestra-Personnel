@@ -1,6 +1,6 @@
 # Orchestra Personnel
 
-Windows software for hiring players for each concert by email. Players never need an app or an
+Windows and Mac software for hiring players for each concert by email. Players never need an app or an
 account: they get an email and answer by tapping **Accept** or **Decline** (which opens a
 ready-to-send reply) or by just replying "yes" or "no".
 
@@ -30,10 +30,27 @@ other Python on the PC. It installs for the current user (no admin rights needed
 the box, a desktop shortcut. Windows SmartScreen may warn that the publisher is unknown, because the app isn't
 code-signed. Choose *More info → Run anyway*.
 
-**From source** (any PC with Python 3.11+): double-click `Start.bat`. The first run installs what it needs.
+**On a Mac** (macOS 11 or newer): from the [latest release](https://github.com/JumpYbutSchooled/Orchestra-Personnel/releases/latest)
+download `Orchestra.Personnel.Mac-AppleSilicon.zip` (Macs with an M1/M2/M3/M4... chip: Apple menu →
+*About This Mac* says "Chip") or `Orchestra.Personnel.Mac-Intel.zip` (it says "Processor ... Intel").
+Open the zip and drag **Orchestra Personnel** into **Applications**. It has to be in Applications to
+update itself.
 
-Either way, data lives in `%APPDATA%\Orchestra Personnel` (database, logs) and survives updates
-and uninstalling. Settings → *Download a backup* saves a copy of the database.
+The app isn't notarized by Apple (that needs a paid Apple developer account), so the first time:
+1. Double-click it. macOS says it can't check it for malware. Click *Done* (or *OK*).
+2. Open *System Settings → Privacy & Security*, scroll down to "Orchestra Personnel was blocked..." and
+   click *Open Anyway*, then enter your Mac password.
+
+After that it opens normally. Updates install the same way as on Windows (they don't need this again).
+The Gmail app password is kept in the Mac's Keychain. After an update, macOS may ask once whether
+Orchestra Personnel may use it: enter your Mac password and click *Always Allow*.
+
+**From source** (any computer with Python 3.11+): double-click `Start.bat` on Windows or `Start.command`
+on a Mac. The first run installs what it needs.
+
+Data (database, logs) lives in `%APPDATA%\Orchestra Personnel` on Windows and
+`~/Library/Application Support/Orchestra Personnel` on a Mac, and survives updates and uninstalling.
+Settings → *Download a backup* saves a copy of the database.
 
 ## First-time setup (in the app)
 
@@ -123,6 +140,11 @@ To release a new version:
 2. Run `packaging\build.bat`.
 3. Commit, then run `packaging\release.bat`. It pushes and creates the GitHub release `v<version>` with
    the installer attached. Every installed copy then updates itself.
+4. The Mac app is built by GitHub: publishing the release starts `.github/workflows/mac.yml`, which runs
+   the tests on an Apple Silicon Mac and an Intel Mac, builds the app with PyInstaller
+   (`packaging/mac/build_mac.sh`), smoke-tests it, and attaches `Orchestra.Personnel.Mac-AppleSilicon.zip`
+   and `Orchestra.Personnel.Mac-Intel.zip` to the release about 10 minutes later. *Actions → Mac app → Run
+   workflow* builds it without releasing (the zips and a screenshot are under *Artifacts*).
 
 The updater (`orchestra/updater.py`) runs only in the installed app. The silent installer waits for the app to
 close (it's started by the app itself), and `/RELAUNCH=1` reopens the app afterwards.

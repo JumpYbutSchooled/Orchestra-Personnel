@@ -1,13 +1,17 @@
 """Automatic updates for the installed app, from the GitHub releases of this project.
 
 Every few hours (and at start-up) the app asks GitHub for the latest release. If its tag
-(v1.4.0) is newer than __version__, the release's setup .exe is downloaded in the background
-into the data folder. The app then shows "Version x is ready" with a Restart-and-update
-button, and if you just close the app it installs then, silently, so the next start is new.
+(v1.4.0) is newer than __version__, the release's download for this system is fetched in the
+background into the data folder:
+- Windows: the setup .exe (Orchestra.Personnel.Setup.exe)
+- Mac: Orchestra.Personnel.Mac-AppleSilicon.zip or Orchestra.Personnel.Mac-Intel.zip, holding the .app
+The app then shows "Version x is ready" with a Restart-and-update button, and if you just
+close the app it installs then, quietly, so the next start is new.
 
-The installer waits for the app to close (packaging/installer.iss), replaces the program
-files and never touches the data in %APPDATA%. Only the installed app updates itself;
-running from source (Start.bat) never does.
+Windows: the installer waits for the app to close (packaging/installer.iss) and replaces the
+program files. Mac: a small script waits for the app to quit, then swaps the .app for the new
+one. Neither touches the data folder. Only the installed app updates itself; running from
+source (Start.bat / Start.command) never does.
 """
 from __future__ import annotations
 
@@ -15,6 +19,8 @@ import hashlib
 import json
 import logging
 import os
+import platform
+import shlex
 import subprocess
 import sys
 import threading
@@ -42,6 +48,61 @@ def parse_version(s: str) -> tuple[int, ...]:
 def newer(tag: str, current: str) -> bool:
     a, b = parse_version(tag), parse_version(current)
     return bool(a) and bool(b) and a > b
+
+
+def _is_mac() -> bool:
+    return sys.platform == "darwin"
+
+
+def asset_kind() -> tuple[str, str]:
+    """(what to look for in the asset name, file extension) for this computer."""
+    if _is_mac():
+        arm = platform.machine().lower() in ("arm64", "aarch64")
+        return ("mac-applesilicon" if arm else "mac-intel"), ".zip"
+    return "setup", ".exe"
+
+
+def pick_asset(assets: list[dict], kind: tuple[str, str] | None = None) -> dict | None:
+    word, ext = kind or asset_kind()
+    for a in assets:
+        name = a.get("name", "").lower()
+        if name.endswith(ext) and word in name:
+            return a
+    return None
+
+
+def mac_app_path(executable: str | None = None) -> Path | None:
+    """The .app this program runs from (.../Orchestra Personnel.app/Contents/MacOS/...), or None."""
+    p = Path(executable or sys.executable)
+    for parent in p.parents:
+        if parent.suffix == ".app":
+            return parent
+    return None
+
+
+# Waits for the app to quit, then puts the new .app in its place (the old one comes back if that fails).
+MAC_SWAP = r"""#!/bin/bash
+pid="$1"; zip="$2"; app="$3"; relaunch="$4"; log="$5"
+exec >>"$log" 2>&1
+echo "$(date) update: waiting for $pid"
+for i in $(seq 1 600); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+tmp="$(mktemp -d)"
+if ! ditto -x -k "$zip" "$tmp"; then echo "unzip failed"; rm -rf "$tmp"; exit 1; fi
+new="$(find "$tmp" -maxdepth 1 -name '*.app' | head -n 1)"
+if [ -z "$new" ]; then echo "no .app in the download"; rm -rf "$tmp"; exit 1; fi
+old="$app.old-$$"
+if ! mv "$app" "$old"; then echo "can't move the old app"; rm -rf "$tmp"; exit 1; fi
+if ditto "$new" "$app"; then
+  rm -rf "$old"
+  xattr -dr com.apple.quarantine "$app" 2>/dev/null
+  rm -f "$zip"
+  echo "$(date) update: installed"
+else
+  echo "copy failed, putting the old app back"; rm -rf "$app"; mv "$old" "$app"
+fi
+rm -rf "$tmp"
+if [ "$relaunch" = "1" ]; then open "$app"; fi
+"""
 
 
 def _get(url: str, timeout: float, accept: str = "application/vnd.github+json"):
@@ -87,11 +148,9 @@ class Updater:
             if not newer(tag, self.current):
                 self.state, self.latest = "current", tag.lstrip("vV")
                 return self.state
-            asset = next((a for a in rel.get("assets", [])
-                          if a.get("name", "").lower().endswith(".exe") and "setup" in a.get("name", "").lower()),
-                         None)
-            if asset is None:
-                raise RuntimeError(f"release {tag} has no setup .exe")
+            asset = pick_asset(rel.get("assets", []))
+            if asset is None:       # the Mac builds are attached a few minutes after the release
+                raise RuntimeError(f"release {tag} has no download for this computer yet")
             self.latest, self.notes = tag.lstrip("vV"), rel.get("body") or ""
             self.state = "downloading"
             self.installer = self._download(asset, self.latest)
@@ -107,7 +166,7 @@ class Updater:
 
     def _download(self, asset: dict, version: str) -> Path:
         self.folder.mkdir(parents=True, exist_ok=True)
-        final = self.folder / f"Orchestra Personnel Setup {version}.exe"
+        final = self.folder / f"Orchestra Personnel Setup {version}{asset_kind()[1]}"
         part = final.with_suffix(".part")
         sha = hashlib.sha256()
         size = 0
@@ -167,6 +226,8 @@ class Updater:
         silently, and (relaunch=True) opens the new version. The caller then quits the app."""
         if self.launched or self.state != "ready" or not self.installer or not self.installer.is_file():
             return False
+        if _is_mac():
+            return self._install_mac(relaunch)
         args = [str(self.installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
                 f"/RELAUNCH={1 if relaunch else 0}"]
         flags = 0
@@ -180,4 +241,30 @@ class Updater:
             return False
         self.launched = True
         log.info("update %s: installer started (relaunch=%s)", self.latest, relaunch)
+        return True
+
+    def _install_mac(self, relaunch: bool) -> bool:
+        app = mac_app_path()
+        if app is None:
+            self.state, self.error = "error", "not running from an app, so there's nothing to update"
+            return False
+        if "/AppTranslocation/" in app.as_posix():
+            # macOS runs an app opened straight from Downloads from a hidden read-only copy
+            self.state, self.error = "error", ("move Orchestra Personnel to the Applications folder "
+                                               "(drag it there in Finder) so it can update itself")
+            log.warning("update: %s", self.error)
+            return False
+        script = self.folder / "update.sh"
+        script.write_text(MAC_SWAP, encoding="utf-8")
+        args = ["/bin/bash", str(script), str(os.getpid()), str(self.installer), str(app),
+                "1" if relaunch else "0", str(self.folder / "update.log")]
+        try:
+            subprocess.Popen(args, start_new_session=True, close_fds=True, cwd=str(self.folder),  # noqa: S603
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            self.state, self.error = "error", f"couldn't start the update: {e.strerror or e}"
+            log.error("update install failed: %s", self.error)
+            return False
+        self.launched = True
+        log.info("update %s: %s", self.latest, " ".join(shlex.quote(a) for a in args))
         return True

@@ -1,15 +1,24 @@
-"""Encrypt small secrets (the Gmail app password) for the current Windows user.
+"""Keep small secrets (the Gmail app password, a Google Maps key) out of the database in plain text.
 
-Uses Windows DPAPI: only the same Windows account on the same PC can decrypt.
-On other systems it falls back to base64 (obfuscation only) and says so.
+- Windows: DPAPI. Only the same Windows account on the same PC can decrypt.
+- macOS: the user's login Keychain. The database only holds "keychain:<id>". After an update
+  macOS may ask once whether Orchestra Personnel may use it (the app isn't signed by Apple).
+- Anything else (a server): base64, which is obfuscation only.
 """
 from __future__ import annotations
 
 import base64
 import sys
+import threading
+import uuid
 
 PREFIX_DPAPI = "dpapi:"
+PREFIX_KEYCHAIN = "keychain:"
 PREFIX_PLAIN = "b64:"
+KEYCHAIN_SERVICE = "Orchestra Personnel"
+
+_cache: dict[str, str] = {}         # stored value -> secret, so the Keychain is asked once per run
+_cache_lock = threading.Lock()
 
 
 def _dpapi(data: bytes, protect: bool) -> bytes:
@@ -43,19 +52,61 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
         kernel32.LocalFree(blob_out.pbData)
 
 
+def _keychain():
+    """The macOS Keychain (keyring's macOS backend, used directly so no plugin lookup is needed)."""
+    from keyring.backends import macOS
+    return macOS.Keyring()
+
+
 def encrypt(plain: str) -> str:
     if not plain:
         return ""
     if sys.platform == "win32":
         return PREFIX_DPAPI + base64.b64encode(_dpapi(plain.encode(), True)).decode()
+    if sys.platform == "darwin":
+        account = uuid.uuid4().hex
+        try:
+            _keychain().set_password(KEYCHAIN_SERVICE, account, plain)
+        except Exception as e:      # keyring raises its own error types
+            raise OSError(f"The Mac Keychain couldn't save it: {e}") from e
+        stored = PREFIX_KEYCHAIN + account
+        with _cache_lock:
+            _cache[stored] = plain
+        return stored
     return PREFIX_PLAIN + base64.b64encode(plain.encode()).decode()
 
 
 def decrypt(stored: str) -> str:
+    """Raises OSError if it can't be read here (another PC or user, or the Keychain said no)."""
     if not stored:
         return ""
     if stored.startswith(PREFIX_DPAPI):
         return _dpapi(base64.b64decode(stored[len(PREFIX_DPAPI):]), False).decode()
+    if stored.startswith(PREFIX_KEYCHAIN):
+        with _cache_lock:
+            if stored in _cache:
+                return _cache[stored]
+        try:
+            plain = _keychain().get_password(KEYCHAIN_SERVICE, stored[len(PREFIX_KEYCHAIN):])
+        except Exception as e:
+            raise OSError(f"The Mac Keychain didn't give the saved password back: {e}") from e
+        if plain is None:
+            raise OSError("The saved password isn't in this Mac's Keychain")
+        with _cache_lock:
+            _cache[stored] = plain
+        return plain
     if stored.startswith(PREFIX_PLAIN):
         return base64.b64decode(stored[len(PREFIX_PLAIN):]).decode()
     return stored
+
+
+def forget(stored: str) -> None:
+    """Remove a secret that's being replaced or cleared (only Keychain entries need it)."""
+    if not stored or not stored.startswith(PREFIX_KEYCHAIN):
+        return
+    with _cache_lock:
+        _cache.pop(stored, None)
+    try:
+        _keychain().delete_password(KEYCHAIN_SERVICE, stored[len(PREFIX_KEYCHAIN):])
+    except Exception:   # already gone, or the Keychain is locked: nothing to do
+        pass

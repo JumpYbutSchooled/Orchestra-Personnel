@@ -70,6 +70,8 @@ def save(app: Flask, values: dict) -> None:
         kind = EDITABLE[key]
         stored = secret_box.encrypt(value) if kind == "secret" else str(value)
         row = db.session.get(AppSetting, key)
+        if row is not None and kind == "secret" and row.value != stored:
+            secret_box.forget(row.value)        # the old Keychain entry (Mac)
         if row is None:
             db.session.add(AppSetting(key=key, value=stored))
         else:

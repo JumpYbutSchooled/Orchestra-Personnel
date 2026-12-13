@@ -43,11 +43,14 @@ def norm(name: str) -> str:
 def runtime_packages() -> list[md.Distribution]:
     """requirements.txt minus dev tools, plus everything they depend on."""
     wanted = []
+    env = default_environment()
     for line in (ROOT / "requirements.txt").read_text().splitlines():
         line = line.split("#")[0].strip()
-        if line and norm(Requirement(line).name) not in DEV_ONLY:
-            wanted.append(Requirement(line))
-    env = default_environment()
+        if not line:
+            continue
+        req = Requirement(line)
+        if norm(req.name) not in DEV_ONLY and (req.marker is None or req.marker.evaluate(env)):
+            wanted.append(req)     # (keyring is Mac-only)
     seen: dict[str, md.Distribution] = {}
     while wanted:
         req = wanted.pop()

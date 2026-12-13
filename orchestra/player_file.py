@@ -11,8 +11,9 @@ file as it was last read or written ("base"), so only what was actually changed
 in the file is applied: a change made in the app while Excel had the file open
 isn't undone when Excel saves its older copy of the other rows.
 
-While Excel has the file open Windows won't let anything else replace it, so app
-changes wait ("pending") and are written as soon as the file is closed.
+While Excel has the file open, app changes wait ("pending") and are written as soon as the
+file is closed. Windows refuses to replace an open file; on a Mac nothing stops it, so the
+app checks for the "~$" lock file Excel keeps next to an open workbook.
 Extra columns you add (Phone, Notes...) are kept with their player's row.
 """
 from __future__ import annotations
@@ -22,6 +23,7 @@ import io
 import json
 import logging
 import os
+import sys
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -449,6 +451,8 @@ def _write(path: Path) -> bytes:
     """Rewrite the players table in `path` from the database, keeping everything else in the
     workbook (other sheets, formatting, extra columns). Returns the bytes written.
     Raises PermissionError while the file is open in Excel."""
+    if sys.platform != "win32" and _lock_file(path).exists():
+        raise PermissionError(f"{path.name} is open in Excel")        # Windows enforces this itself
     data = path.read_bytes()
     wb = load_workbook(io.BytesIO(data), keep_vba=path.suffix.lower() == ".xlsm")
     ws, hdr, keys = _find_table(wb)
@@ -530,7 +534,7 @@ def _try_write(path: Path) -> bool:
     except PermissionError:
         msg = ("It's open in Excel. Close it there and the app will save its changes to it."
                if _lock_file(path).exists() else
-               "Windows won't let the app change it right now (is it open in another program, "
+               "The app isn't allowed to change it right now (is it open in another program, "
                "or read-only?). The app will keep trying.")
         _put(**{K_PENDING: "1", K_WAIT: msg})
         return False

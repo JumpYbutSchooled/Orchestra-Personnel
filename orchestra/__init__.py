@@ -11,7 +11,7 @@ from flask import Flask
 
 from .extensions import db
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 log = logging.getLogger(__name__)
 

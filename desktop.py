@@ -5,6 +5,7 @@ opens it with a one-time secret key, so other programs on the PC can't use it.
 """
 from __future__ import annotations
 
+import base64
 import logging
 import logging.handlers
 import os
@@ -22,9 +23,14 @@ APP_ID = "OrchestraPersonnel.Desktop"       # the installer's shortcuts use the 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+MAC = sys.platform == "darwin"
+
+
 def _bundled_runtime() -> bool:
-    """True when running on the private Python the installer ships (see packaging/build_bundle.py)."""
-    return os.path.isfile(os.path.join(os.path.dirname(sys.executable), "orchestra-runtime.txt"))
+    """True for the installed program: the private Python the Windows installer ships
+    (packaging/build_bundle.py), or the Mac app (PyInstaller, packaging/mac)."""
+    return bool(getattr(sys, "frozen", False)) or os.path.isfile(
+        os.path.join(os.path.dirname(sys.executable), "orchestra-runtime.txt"))
 
 
 def _icon_path() -> str | None:
@@ -38,12 +44,31 @@ def _message_box(text: str, title: str = APP_TITLE, error: bool = False) -> None
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, text, title, 0x10 if error else 0x40)
-    else:
-        print(f"{title}: {text}", file=sys.stderr)
+        return
+    print(f"{title}: {text}", file=sys.stderr)
+    if MAC:
+        import subprocess
+        try:            # the text goes in as an argument, never into the script itself
+            subprocess.run(["osascript", "-e", "on run argv",
+                            "-e", f"display alert (item 1 of argv) message (item 2 of argv) as "
+                                  f"{'critical' if error else 'informational'}",
+                            "-e", "end run", title, text], timeout=600, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def _single_instance() -> object | None:
     """Returns a handle to keep, or None if the app is already running."""
+    if MAC or sys.platform.startswith("linux"):
+        import fcntl
+        import tempfile
+        f = open(os.path.join(tempfile.gettempdir(), "OrchestraPersonnel.lock"), "w")   # noqa: SIM115 - kept open
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return None
+        return f
     if sys.platform != "win32":
         return object()
     import ctypes
@@ -123,6 +148,31 @@ class DesktopApi:
             return {"error": f"Couldn't save it there: {e.strerror or e}"}
         return path
 
+    SAVE_TYPES = {".xlsx": "Excel workbook (*.xlsx)", ".db": "Backup (*.db)"}
+
+    def save_download(self, filename: str, data_b64: str):
+        """Mac: the page fetched an export itself (the Mac web view can't download files from
+        this app) and hands it over; ask where to save it. Returns the path, None if cancelled."""
+        import webview
+        name = os.path.basename(str(filename or "")) or "Export.xlsx"
+        ext = os.path.splitext(name)[1].lower()
+        types = (self.SAVE_TYPES[ext],) if ext in self.SAVE_TYPES else ()
+        downloads = os.path.join(os.path.expanduser("~"), "Downloads")
+        res = webview.windows[0].create_file_dialog(
+            webview.FileDialog.SAVE, directory=downloads if os.path.isdir(downloads) else self._start_dir(),
+            save_filename=name, file_types=types)
+        if not res:
+            return None
+        path = res[0] if isinstance(res, (list, tuple)) else str(res)
+        if ext and not path.lower().endswith(ext):
+            path += ext
+        try:
+            with open(path, "wb") as f:
+                f.write(base64.b64decode(data_b64))
+        except (OSError, ValueError) as e:
+            return {"error": f"Couldn't save it there: {getattr(e, 'strerror', None) or e}"}
+        return path
+
 
 def _wait_until_up(url: str, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
@@ -151,13 +201,19 @@ def main(argv=None) -> int:
     if not smoke:
         lock = _single_instance()
         if lock is None:
-            _message_box("Orchestra Personnel is already open. Look for its window on the taskbar.")
+            _message_box("Orchestra Personnel is already open. Look for its window "
+                         + ("in the Dock." if MAC else "on the taskbar."))
             return 0
 
     # Same data folder whether run from source (Start.bat) or installed.
-    os.environ.setdefault("ORCHESTRA_DATA_DIR",
-                          os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP_TITLE))
-    from orchestra.config import data_dir
+    from orchestra.config import data_dir, user_data_dir
+    os.environ.setdefault("ORCHESTRA_DATA_DIR", str(user_data_dir()))
+    if MAC and _bundled_runtime() and not os.environ.get("SSL_CERT_FILE"):
+        try:        # Python on a Mac doesn't use the system's certificates: Gmail, GitHub and the maps need these
+            import certifi
+            os.environ["SSL_CERT_FILE"] = certifi.where()
+        except ImportError:
+            pass
     ddir = data_dir()
     ddir.mkdir(parents=True, exist_ok=True)
     log_path = _setup_logging(ddir)
@@ -212,6 +268,11 @@ def main(argv=None) -> int:
             services = app.extensions["orchestra"]
             services.updater = updater
             services.quit_app = window.destroy
+            if MAC:     # Cmd-Q ends the process without returning from webview.start()
+                def on_closing():
+                    if not updater.launched and updater.state == "ready":
+                        updater.install(relaunch=False)
+                window.events.closing += on_closing
 
         webview.start(private_mode=True, storage_path=str(ddir / "webview"), icon=_icon_path())
 

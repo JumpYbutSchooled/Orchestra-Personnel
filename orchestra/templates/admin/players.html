@@ -66,7 +66,7 @@
       <div class="hint" id="saved-note" hidden>Saved to <span id="saved-path"></span>.</div></div>
       <form method="post" action="{{ url_for('admin.players_file_link') }}" id="link-form" class="row">
         <input type="hidden" name="csrf" value="{{ csrf_token }}">
-        <span id="manual-path" class="row" hidden><input name="path" id="link-path" placeholder="C:\Users\you\Documents\Players.xlsx" style="width:340px" aria-label="Path to the players file"><button class="btn">Link</button></span>
+        <span id="manual-path" class="row" hidden><input name="path" id="link-path" {% if mac %}placeholder="/Users/you/Documents/Players.xlsx"{% else %}placeholder="C:\Users\you\Documents\Players.xlsx"{% endif %} style="width:340px" aria-label="Path to the players file"><button class="btn">Link</button></span>
         <button class="btn" type="button" id="choose-file">Link file…</button>
       </form></li>
   </ol>
