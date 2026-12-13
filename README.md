@@ -4,6 +4,22 @@ Windows and Mac software for hiring players for each concert by email. Players n
 account: they get an email and answer by tapping **Accept** or **Decline** (which opens a
 ready-to-send reply) or by just replying "yes" or "no".
 
+## Download
+
+These links always get the newest version:
+
+| Computer | Download |
+|---|---|
+| **Windows** 10 or 11 | [Orchestra.Personnel.Setup.exe](https://github.com/JumpYbutSchooled/Orchestra-Personnel/releases/latest/download/Orchestra.Personnel.Setup.exe) (or [as a .zip](https://github.com/JumpYbutSchooled/Orchestra-Personnel/releases/latest/download/Orchestra.Personnel.Setup.zip) if .exe downloads are blocked) |
+| **Mac** with an Apple chip (M1, M2, M3, M4...) | [Orchestra.Personnel.Mac-AppleSilicon.zip](https://github.com/JumpYbutSchooled/Orchestra-Personnel/releases/latest/download/Orchestra.Personnel.Mac-AppleSilicon.zip) |
+| **Mac** with an Intel processor | [Orchestra.Personnel.Mac-Intel.zip](https://github.com/JumpYbutSchooled/Orchestra-Personnel/releases/latest/download/Orchestra.Personnel.Mac-Intel.zip) |
+
+Not sure which Mac you have? Apple menu → *About This Mac*. Step-by-step instructions are under
+[Install](#install) below and on the [latest release](https://github.com/JumpYbutSchooled/Orchestra-Personnel/releases/latest).
+Once it's installed it updates itself.
+
+## What it does
+
 - Create a concert → the top *N* players on each instrument's list are emailed from your Gmail.
 - Replies are read from the Gmail inbox. Accept → on the roster and a confirmation email. Decline or no
   reply by the deadline → the next player on that list is emailed.

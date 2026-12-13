@@ -22,6 +22,12 @@ git diff --quiet HEAD -- || (
   echo There are uncommitted changes. Commit them first, so the release matches the code.
   exit /b 1
 )
+rem A zip of the installer too, for browsers and email that block .exe files.
+if exist "dist\Orchestra Personnel Setup.zip" del "dist\Orchestra Personnel Setup.zip"
+powershell -NoProfile -Command "Compress-Archive -LiteralPath 'dist\Orchestra Personnel Setup.exe' -DestinationPath 'dist\Orchestra Personnel Setup.zip'" || exit /b 1
 git push origin HEAD || exit /b 1
-%GH% release create v%VER% "dist\Orchestra Personnel Setup.exe" --title "Orchestra Personnel %VER%" --generate-notes || exit /b 1
+rem The notes (how to download, per system) come first; GitHub adds the list of changes after them.
+%GH% release create v%VER% "dist\Orchestra Personnel Setup.exe" "dist\Orchestra Personnel Setup.zip" --title "Orchestra Personnel %VER%" --notes-file packaging\release_notes.md --generate-notes || exit /b 1
 echo Released v%VER%. Installed copies will pick it up within a few hours (or Settings - Updates - Check now).
+echo The Mac app is built on GitHub and added to the release in about 5 minutes.
+echo Share this link with new users: https://github.com/JumpYbutSchooled/Orchestra-Personnel/releases/latest
