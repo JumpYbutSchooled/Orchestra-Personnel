@@ -11,7 +11,7 @@
   {% set s = summaries[c.id] %}
   <a class="item" href="{{ url_for('admin.concert', concert_id=c.id) }}">
     <div class="main">
-      <div class="name">{{ c.name }}</div>
+      <div class="name">{{ c.name }}{% if c.draft %} <span class="pill warn">Not sent yet</span>{% endif %}</div>
       <div class="meta">{{ c.date|longdate }}</div>
     </div>
     <span class="small num muted" title="{{ s.accepted }} confirmed, {{ s.pending }} waiting, {{ s.needed }} needed">{{ s.accepted }}/{{ s.needed }}</span>

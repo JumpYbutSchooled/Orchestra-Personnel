@@ -117,7 +117,8 @@ input[type=checkbox] { width: auto; min-height: 0; accent-color: var(--accent); 
 .grid.four { grid-template-columns: repeat(4, 1fr); }
 .grid.five { grid-template-columns: 2fr 1.4fr 2.2fr 1fr .8fr; }
 .grid.two { grid-template-columns: repeat(2, 1fr); }
-@media (max-width: 640px) { .grid.four, .grid.five { grid-template-columns: repeat(2, 1fr); } }
+.grid.three { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 640px) { .grid.three, .grid.four, .grid.five { grid-template-columns: repeat(2, 1fr); } }
 .hint { font-size: 12px; color: var(--faint); margin-top: 4px; }
 .hint.warnings { color: var(--warn); }
 .updates { margin-top: 34px; }
@@ -309,3 +310,16 @@ code { background: var(--sunken); border-radius: 4px; padding: 0 4px; font-size:
 .steps > li > div { flex: 1; min-width: 260px; }
 .steps form { margin: 0; }
 form.once { border-top: 1px solid var(--line); padding-top: 12px; margin: 0; }
+
+/* 1.6: player details, payroll page */
+.pill.info { background: var(--sunken); color: var(--ink); }
+.payroll { width: 100%; border-collapse: collapse; font-size: 13px; }
+.payroll th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.payroll td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.payroll td.num, .payroll th.num { text-align: right; }
+.payroll select { padding: 4px 6px; font-size: 13px; min-width: 120px; }
+.payroll td:nth-child(3) select { min-width: 190px; }
+.payroll td.num, .payroll th.num { white-space: nowrap; }
+.payroll tfoot td { font-weight: 600; border-bottom: 0; }
+.draftbar { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn); margin-bottom: 16px; font-size: 13px; }
+.draftbar .grow { flex: 1; }

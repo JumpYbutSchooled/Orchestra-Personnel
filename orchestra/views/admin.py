@@ -18,7 +18,8 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.datastructures import MultiDict
 
 from .. import (
-    __version__, excel, instrumentation as instr, invites, player_file, replies, settings as settings_mod, updates as updates_mod,
+    __version__, excel, instrumentation as instr, invites, player_file, replies, routing, settings as settings_mod,
+    updates as updates_mod,
 )
 from ..clock import utcnow
 from ..csv_import import import_players
@@ -26,11 +27,11 @@ from ..emails import EmailError, EmailMessage
 from ..extensions import db
 from ..geo import normalize_zip
 from ..models import (
-    SERVICE_KINDS, Concert, ConcertSlot, ConcertUpdate, InboxItem, Invitation, InvitationStatus as S, Player, TestEmail,
-    instrument_key, normalize_instrument,
+    POSITIONS, SERVICE_KINDS, Concert, ConcertSlot, ConcertUpdate, InboxItem, Invitation, InvitationStatus as S, Player,
+    TestEmail, instrument_key, normalize_instrument,
 )
 from ..messages import invitation_test_copy, update_test_copy
-from ..pay import compensation
+from ..pay import compensation, for_invitation
 
 bp = Blueprint("admin", __name__)
 
@@ -296,6 +297,31 @@ def _concert_day(services: list[dict]) -> date | None:
     return min(days) if days else None
 
 
+def _num(v) -> str:
+    """Decimal('250.00') -> '250'"""
+    return format(Decimal(v).normalize(), "f")
+
+
+PAY_LABELS = {"base_pay": "Section pay (not core)", "pay_section_core": "Section pay (core member)",
+              "pay_principal": "Principal pay", "pay_assoc_cm": "Associate concertmaster pay",
+              "pay_cm": "Concertmaster pay"}
+
+
+def _pay_from_form(form, errors: list[str]) -> dict:
+    """The concert's pay rates. Section (not core) is required; a blank other rate = the same."""
+    out = {"base_pay": _dec(form.get("base_pay"), PAY_LABELS["base_pay"], errors)}
+    for k in invites.PAY_FIELDS:
+        v = (form.get(k) or "").strip()
+        out[k] = _dec(v, PAY_LABELS[k], errors) if v else None
+    return out
+
+
+def _mileage_terms() -> dict:
+    """Mileage for a new concert, from Settings (each concert keeps its own copy)."""
+    s = settings_mod.pay_settings()
+    return {"mileage_rate": s["MILEAGE_RATE"], "mileage_threshold": s["MILEAGE_MIN"], "mileage_max": s["MILEAGE_MAX"]}
+
+
 def _new_form_defaults() -> MultiDict:
     """Start a new concert with the venue, pay and links of the most recent one."""
     last = db.session.scalars(db.select(Concert).order_by(Concert.created_at.desc(), Concert.id.desc())).first()
@@ -306,11 +332,10 @@ def _new_form_defaults() -> MultiDict:
     for k in ("venue_name", "venue_address", "venue_zip"):
         if getattr(last, k):
             d[k] = getattr(last, k)
-    d["base_pay"] = format(Decimal(last.base_pay).normalize(), "f")
-    if last.mileage_rate:
-        d["mileage_rate"] = format(Decimal(last.mileage_rate).normalize(), "f")
-    if last.mileage_threshold:
-        d["mileage_threshold"] = format(Decimal(last.mileage_threshold).normalize(), "f")
+    for k in ("base_pay",) + invites.PAY_FIELDS:
+        v = getattr(last, k)
+        if v is not None:
+            d[k] = _num(v)
     d["response_deadline_days"] = str(last.response_deadline_days)
     for l in last.links:
         d.add("link_name", l.name)
@@ -322,7 +347,11 @@ def _new_form_defaults() -> MultiDict:
 def _form_from_concert(c: Concert) -> MultiDict:
     d = MultiDict({"name": c.name, "message": c.message or "", "venue_name": c.venue_name or "",
                    "venue_address": c.venue_address or "", "venue_zip": c.venue_zip,
-                   "test_to": current_app.config.get("GMAIL_ADDRESS", "")})
+                   "test_to": current_app.config.get("GMAIL_ADDRESS", ""),
+                   "response_deadline_days": str(c.response_deadline_days)})
+    for k in ("base_pay",) + invites.PAY_FIELDS:
+        if getattr(c, k) is not None:
+            d[k] = _num(getattr(c, k))
     for p in c.pieces:
         d.add("piece_composer", p.composer)
         d.add("piece_title", p.title)
@@ -343,7 +372,8 @@ def _form_from_concert(c: Concert) -> MultiDict:
 
 def _render_form(form, concert=None, status=200):
     return render_template("admin/concert_form.html", instruments=_instruments(), form=form,
-                           concert=concert, kinds=SERVICE_KINDS), status
+                           concert=concert, kinds=SERVICE_KINDS, pay_labels=PAY_LABELS,
+                           pay_settings=settings_mod.pay_settings()), status
 
 
 def _send_invitation_test(draft: Concert, instruments: list[str], form) -> int:
@@ -367,7 +397,8 @@ def _send_invitation_test(draft: Concert, instruments: list[str], form) -> int:
             instrument = name
             break
     if player is None:
-        player = SimpleNamespace(name="Sample Player", email="", home_zip=None, priority_rank=1)
+        player = SimpleNamespace(name="Sample Player", email="", home_zip=None, priority_rank=1, address=None,
+                                 core=False, position="section", instrument=instrument)
     deadline = utcnow() + timedelta(days=draft.response_deadline_days or 3)
     try:
         current_app.extensions["orchestra"].mailer.send(
@@ -390,8 +421,9 @@ def concert_new():
         return _render_form(_new_form_defaults())
     form = request.form
     errors: list[str] = []
+    send = form.get("action") != "draft"
     problem = current_app.extensions["orchestra"].email_problem()
-    if problem:
+    if problem and send:
         errors.append(f"Emails can't be sent yet ({problem}). Set up Gmail on the Settings page, "
                       "or turn on Test mode there to try things out.")
     name = form.get("name", "").strip()
@@ -417,9 +449,7 @@ def concert_new():
         errors.append("Venue zip must be a 5-digit US zip code.")
     elif current_app.extensions["orchestra"].locator.coords(venue_zip) is None:
         errors.append(f"Zip {venue_zip} isn't in the zip-code table, so mileage can't be worked out.")
-    base_pay = _dec(form.get("base_pay"), "Base pay", errors)
-    rate = _dec(form.get("mileage_rate"), "Mileage rate", errors)
-    threshold = _dec(form.get("mileage_threshold"), "Mileage threshold", errors)
+    pay = _pay_from_form(form, errors)
     try:
         days = int(form.get("response_deadline_days", "3"))
         if days < 1:
@@ -459,16 +489,19 @@ def concert_new():
             flash(e, "error")
         return _render_form(form, status=400)
     if form.get("action") == "test":
-        draft = Concert(name=name, date=cdate, venue_zip=venue_zip, repertoire=repertoire, base_pay=base_pay,
-                        mileage_rate=rate, mileage_threshold=threshold, response_deadline_days=days)
+        draft = Concert(name=name, date=cdate, venue_zip=venue_zip, repertoire=repertoire,
+                        response_deadline_days=days, **pay, **_mileage_terms())
         invites.set_details(draft, instrumentation=code, **details)
         names = sorted((inst for inst, _n in slots.values()), key=score_order)
         return _render_form(form, status=_send_invitation_test(draft, names, form))
     concert = invites.create_concert(
-        name=name, date=cdate, venue_zip=venue_zip, repertoire=repertoire,
-        base_pay=base_pay, mileage_rate=rate, mileage_threshold=threshold,
+        name=name, date=cdate, venue_zip=venue_zip, repertoire=repertoire, send=send,
         response_deadline_days=days, slots=list(slots.values()), instrumentation=code, **details,
+        **pay, **_mileage_terms(),
     )
+    if not send:
+        flash("Concert saved. No invitations have been sent. Click Send invitations when you're ready.", "ok")
+        return redirect(url_for("admin.concert", concert_id=concert.id))
     n_inv = db.session.scalar(db.select(func.count()).where(Invitation.concert_id == concert.id))
     flash(f"Concert created. {n_inv} invitation{'s' if n_inv != 1 else ''} going out now.", "ok")
     return redirect(url_for("admin.concert", concert_id=concert.id))
@@ -489,24 +522,40 @@ def concert_edit(concert_id):
     if not name:
         errors.append("Give the concert a name.")
     details = _details_from_form(form, errors)
+    pay = _pay_from_form(form, errors) if c.draft else None
+    if c.draft:
+        try:
+            days = int(form.get("response_deadline_days", "3"))
+            if days < 1:
+                raise ValueError
+        except ValueError:
+            days = c.response_deadline_days
+            errors.append("Response deadline must be a whole number of days, 1 or more.")
     if errors:
         for e in errors:
             flash(e, "error")
         return _render_form(form, concert=c, status=400)
     if form.get("action") == "test":
+        terms = {k: getattr(c, k) for k in ("base_pay", "mileage_rate", "mileage_threshold", "mileage_max")
+                 + invites.PAY_FIELDS}
+        if pay:
+            terms.update(pay)
         draft = Concert(name=name, date=_concert_day(details["services"]) or c.date, venue_zip=c.venue_zip,
-                        base_pay=c.base_pay, mileage_rate=c.mileage_rate, mileage_threshold=c.mileage_threshold,
-                        response_deadline_days=c.response_deadline_days, repertoire=c.repertoire)
+                        response_deadline_days=c.response_deadline_days, repertoire=c.repertoire, **terms)
         invites.set_details(draft, **details)
         names = sorted((s.instrument for s in c.slots), key=score_order)
         return _render_form(form, concert=c, status=_send_invitation_test(draft, names, form))
     c.name = name
     invites.set_details(c, **details)
+    if c.draft:                     # nothing's been offered yet, so pay can still change
+        for k, v in pay.items():
+            setattr(c, k, v)
+        c.response_deadline_days = days
     new_day = _concert_day(details["services"])
     if new_day:
         c.date = new_day
     db.session.commit()
-    flash("Details saved. Emails from now on use them; nothing was re-sent.", "ok")
+    flash("Details saved." if c.draft else "Details saved. Emails from now on use them; nothing was re-sent.", "ok")
     return redirect(url_for("admin.concert", concert_id=c.id))
 
 
@@ -593,6 +642,7 @@ def update_retry(update_id):
 
 def _roster(concert: Concert) -> list[dict]:
     locator = current_app.extensions["orchestra"].locator
+    pay_s = settings_mod.pay_settings()
     now = utcnow()
     sections = []
     for slot in sorted(concert.slots, key=lambda s: score_order(s.instrument)):
@@ -606,11 +656,12 @@ def _roster(concert: Concert) -> list[dict]:
         upcoming = invites.next_in_line(slot, limit=max(3, open_n + 2))
         sections.append({
             "slot": slot,
-            "accepted": [(i, compensation(concert, i.player, locator)) for i in by[S.ACCEPTED]],
+            "accepted": [(i, for_invitation(i, locator, pay_s)) for i in by[S.ACCEPTED]],
             "pending": by[S.PENDING],
             "closed": sorted(by[S.DECLINED] + by[S.EXPIRED],
                              key=lambda i: i.responded_at or i.expires_at or i.created_at, reverse=True),
-            "next": [(p, compensation(concert, p, locator)) for p in upcoming],
+            "next": [(p, compensation(concert, p, locator, instrument=slot.instrument, settings=pay_s))
+                     for p in upcoming],
             "open": open_n,
             "short": max(0, open_n - len(upcoming)),
         })
@@ -621,23 +672,116 @@ def _payroll(sections) -> Decimal:
     return sum((pay.total for sec in sections for _i, pay in sec["accepted"]), Decimal("0"))
 
 
+def _reply_check() -> SimpleNamespace | None:
+    """When Gmail was last read for replies (None when replies aren't read from Gmail)."""
+    if not replies.inbox_enabled():
+        return None
+    from datetime import datetime
+    every = current_app.config["SCHEDULER_INTERVAL_SECONDS"]
+    error = settings_mod.get_state("INBOX_LAST_ERROR")
+    try:
+        last = datetime.fromisoformat(settings_mod.get_state("INBOX_LAST_CHECK"))
+    except ValueError:
+        last = None
+    ago = None if last is None else max(0, int((utcnow() - last).total_seconds()))
+    if ago is None:
+        when = "not yet"
+    elif ago < 60:
+        when = "just now" if ago < 10 else f"{ago} seconds ago"
+    else:
+        mins = ago // 60
+        when = f"{mins} minute{'s' if mins != 1 else ''} ago"
+    return SimpleNamespace(when=when, every=every, error=error)
+
+
+def _concert_page(template: str, c: Concert):
+    sections, now = _roster(c)
+    return render_template(template, concert=c, sections=sections, now=now,
+                           payroll=_payroll(sections), reply_check=_reply_check())
+
+
 @bp.get("/concerts/<int:concert_id>")
 @login_required
 def concert(concert_id):
-    c = db.get_or_404(Concert, concert_id)
-    sections, now = _roster(c)
-    return render_template("admin/concert.html", concert=c, sections=sections, now=now,
-                           payroll=_payroll(sections))
+    return _concert_page("admin/concert.html", db.get_or_404(Concert, concert_id))
 
 
 @bp.get("/concerts/<int:concert_id>/roster")
 @login_required
 def concert_roster(concert_id):
     """HTML fragment the concert page polls to stay live."""
+    return _concert_page("admin/_roster.html", db.get_or_404(Concert, concert_id))
+
+
+@bp.post("/concerts/<int:concert_id>/send")
+@login_required
+def concert_send(concert_id):
+    """A concert saved without sending: invite the top of each list now."""
     c = db.get_or_404(Concert, concert_id)
-    sections, now = _roster(c)
-    return render_template("admin/_roster.html", concert=c, sections=sections, now=now,
-                           payroll=_payroll(sections))
+    if not c.draft:
+        flash("Invitations for this concert have already gone out.", "warn")
+        return redirect(url_for("admin.concert", concert_id=c.id))
+    problem = current_app.extensions["orchestra"].email_problem()
+    if problem:
+        flash(f"Emails can't be sent yet ({problem}). Set up Gmail on the Settings page, "
+              "or turn on Test mode there.", "error")
+        return redirect(url_for("admin.concert", concert_id=c.id))
+    if c.date < date.today():
+        flash("This concert's date has passed, so no invitations were sent.", "error")
+        return redirect(url_for("admin.concert", concert_id=c.id))
+    n = len(invites.send_invitations(c))
+    flash(f"{n} invitation{'s' if n != 1 else ''} going out now.", "ok")
+    return redirect(url_for("admin.concert", concert_id=c.id))
+
+
+@bp.route("/concerts/<int:concert_id>/payroll", methods=["GET", "POST"])
+@login_required
+def concert_payroll(concert_id):
+    """Each confirmed player's pay for this concert: position, doubling/tripling and cartage can be
+    set here before exporting."""
+    c = db.get_or_404(Concert, concert_id)
+    accepted = sorted((i for i in c.invitations if i.status == S.ACCEPTED),
+                      key=lambda i: (score_order(i.slot.instrument), i.player.priority_rank, i.player.id))
+    locator = current_app.extensions["orchestra"].locator
+    s = settings_mod.pay_settings()
+    if request.method == "POST":
+        f = request.form
+        for inv in accepted:
+            pos = f.get(f"position-{inv.id}", "")
+            if pos in POSITIONS:
+                inv.position = None if pos == (inv.player.position or "section") else pos
+            dbl = f.get(f"doubling-{inv.id}", "0")
+            inv.doubling = int(dbl) if dbl in ("2", "3") else None
+            want = f.get(f"cartage-{inv.id}") == "on"
+            default = compensation(c, inv.player, locator, instrument=inv.slot.instrument, settings=s).cartage
+            inv.cartage = None if want == default else want
+        db.session.commit()
+        flash("Payroll saved.", "ok")
+        if f.get("then") == "export":
+            return redirect(url_for("admin.concert_export", concert_id=c.id))
+        return redirect(url_for("admin.concert_payroll", concert_id=c.id))
+    rows = [(inv, for_invitation(inv, locator, s)) for inv in accepted]
+    return render_template("admin/concert_payroll.html", concert=c, rows=rows, positions=POSITIONS, s=s,
+                           total=sum((pay.total for _i, pay in rows), Decimal("0")))
+
+
+@bp.route("/concerts/<int:concert_id>/delete", methods=["GET", "POST"])
+@login_required
+def concert_delete(concert_id):
+    """Delete a concert with its roster, invitations and updates. Asks first; nobody is emailed."""
+    c = db.get_or_404(Concert, concert_id)
+    if request.method == "POST":
+        name = c.name
+        db.session.delete(c)
+        db.session.commit()
+        flash(f"Deleted {name}.", "ok")
+        return redirect(url_for("admin.concerts"))
+    counts = {s: 0 for s in S}
+    for inv in c.invitations:
+        counts[inv.status] += 1
+    return render_template("admin/concert_delete.html", concert=c,
+                           accepted=counts[S.ACCEPTED], pending=counts[S.PENDING],
+                           total=len(c.invitations))
 
 
 @bp.post("/concerts/<int:concert_id>/check")
@@ -719,8 +863,20 @@ def players():
     ordered = sorted(groups.values(), key=lambda g: score_order(g[0].instrument))
     locator = current_app.extensions["orchestra"].locator
     unknown_zip = {p.id for p in rows if p.home_zip and locator.coords(p.home_zip) is None}
+    # Two players with the same rank on one list: say so (the one added first is asked first).
+    shared: dict[str, list[int]] = {}
+    for g in ordered:
+        counts: dict[int, int] = {}
+        for p in g:
+            counts[p.priority_rank] = counts.get(p.priority_rank, 0) + 1
+        dup = sorted(r for r, n in counts.items() if n > 1)
+        if dup:
+            shared[g[0].instrument] = dup
+    not_found = set(routing.status()["not_found"])
+    bad_address = {p.id for p in rows if routing.player_origin(p) in not_found}
     return render_template("admin/players.html", groups=ordered, instruments=_instruments(),
-                           unknown_zip=unknown_zip, total=len(rows), pf=player_file.status())
+                           unknown_zip=unknown_zip, total=len(rows), pf=player_file.status(),
+                           shared=shared, positions=POSITIONS, bad_address=bad_address)
 
 
 def _players_changed() -> None:
@@ -817,6 +973,9 @@ def _player_from_form(form, errors: list[str]) -> dict:
         "instrument": normalize_instrument(form.get("instrument", "")),
         "email": form.get("email", "").strip().lower(),
         "home_zip": None,
+        "address": " ".join(form.get("address", "").split()) or None,
+        "core": form.get("core") == "on",
+        "position": form.get("position") if form.get("position") in POSITIONS else "section",
     }
     if not data["name"]:
         errors.append("Name is required.")
@@ -825,6 +984,9 @@ def _player_from_form(form, errors: list[str]) -> dict:
     if "@" not in data["email"]:
         errors.append("A valid email is required.")
     z = form.get("home_zip", "").strip()
+    if not z and data["address"]:
+        m = re.search(r"\b(\d{5})(?:-\d{4})?\s*$", data["address"])     # the zip at the end of the address
+        z = m.group(1) if m else ""
     if z:
         data["home_zip"] = normalize_zip(z)
         if not data["home_zip"]:
@@ -840,6 +1002,30 @@ def _player_from_form(form, errors: list[str]) -> dict:
     return data
 
 
+def _make_room(p: Player) -> list[Player]:
+    """p just took a rank someone else on its list has: move them (and anyone they then bump
+    into) down one. Returns the players moved."""
+    others = db.session.scalars(
+        db.select(Player).where(Player.instrument_key == p.instrument_key, Player.id != p.id,
+                                Player.priority_rank >= p.priority_rank)
+        .order_by(Player.priority_rank, Player.id)).all()
+    moved, cur = [], p.priority_rank
+    for o in others:
+        if o.priority_rank > cur:
+            break                       # a gap: nobody further down needs to move
+        o.priority_rank = cur + 1
+        cur = o.priority_rank
+        moved.append(o)
+    return moved
+
+
+def _moved_note(moved: list[Player]) -> str:
+    if not moved:
+        return ""
+    names = ", ".join(o.name for o in moved[:4]) + (f" and {len(moved) - 4} more" if len(moved) > 4 else "")
+    return f" Moved {names} down one to make room."
+
+
 @bp.post("/players")
 @login_required
 def player_add():
@@ -853,16 +1039,19 @@ def player_add():
         for e in errors:
             flash(e, "error")
         return redirect(url_for("admin.players"))
-    db.session.add(Player(**data))
+    p = Player(**data)
+    db.session.add(p)
     try:
+        db.session.flush()
+        moved = _make_room(p)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
         flash(f"{data['email']} is already on the {data['instrument']} list.", "error")
         return redirect(url_for("admin.players"))
     _players_changed()
-    flash(f"Added {data['name']} ({data['instrument']} #{data['priority_rank']}). "
-          "Upcoming concerts with open seats will pick them up on the next check.", "ok")
+    flash(f"Added {data['name']} ({data['instrument']} #{data['priority_rank']})." + _moved_note(moved)
+          + " Upcoming concerts with open seats will pick them up on the next check.", "ok")
     return redirect(url_for("admin.players") + f"#i-{instrument_key(data['instrument'])}")
 
 
@@ -876,19 +1065,23 @@ def player_edit(player_id):
         for e in errors:
             flash(e, "error")
         return redirect(url_for("admin.players"))
+    old_place = (p.instrument_key, p.priority_rank)
     p.name, p.email, p.home_zip = data["name"], data["email"], data["home_zip"]
+    p.address, p.core, p.position = data["address"], data["core"], data["position"]
     p.set_instrument(data["instrument"])
     if "priority_rank" in data:
         p.priority_rank = data["priority_rank"]
     p.active = request.form.get("active") == "on"
     try:
+        db.session.flush()
+        moved = _make_room(p) if (p.instrument_key, p.priority_rank) != old_place else []
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
         flash(f"{data['email']} is already on the {data['instrument']} list.", "error")
         return redirect(url_for("admin.players"))
     _players_changed()
-    flash(f"Saved {p.name}.", "ok")
+    flash(f"Saved {p.name}." + _moved_note(moved), "ok")
     return redirect(url_for("admin.players") + f"#i-{p.instrument_key}")
 
 
@@ -1091,12 +1284,37 @@ def settings_page():
             values["GMAIL_APP_PASSWORD"] = ""
         if values["GMAIL_ADDRESS"] and "@" not in values["GMAIL_ADDRESS"]:
             errors.append("That Gmail address doesn't look right.")
+        for key, label in (("MILEAGE_RATE", "Travel reimbursement per mile"), ("MILEAGE_MIN", "Minimum miles"),
+                           ("DOUBLING_PAY", "Doubling"), ("TRIPLING_PAY", "Tripling"), ("CARTAGE_PAY", "Cartage")):
+            values[key] = _num(_dec(f.get(key), label, errors))
+        if f.get("MILEAGE_MAX", "").strip():
+            mx = _dec(f.get("MILEAGE_MAX"), "Maximum miles", errors)
+            values["MILEAGE_MAX"] = _num(mx)
+            if mx and Decimal(values["MILEAGE_MIN"]) >= mx:
+                errors.append("Maximum miles must be more than the minimum (or blank for no maximum).")
+        else:
+            values["MILEAGE_MAX"] = ""
+        values["MILEAGE_MODE"] = "all" if f.get("MILEAGE_MODE") == "all" else "over"
+        values["MILEAGE_ROUND_TRIP"] = "1" if f.get("MILEAGE_ROUND_TRIP") == "1" else "0"
+        values["CARTAGE_INSTRUMENTS"] = ", ".join(s.strip() for s in f.get("CARTAGE_INSTRUMENTS", "").split(",")
+                                                  if s.strip())
+        gkey = f.get("GOOGLE_MAPS_KEY", "").strip()
+        if gkey:
+            if not re.fullmatch(r"[A-Za-z0-9_\-]{20,80}", gkey):
+                errors.append("That doesn't look like a Google Maps API key (they start with AIza).")
+            else:
+                values["GOOGLE_MAPS_KEY"] = gkey
+        if f.get("forget_google_key"):
+            values["GOOGLE_MAPS_KEY"] = ""
         if errors:
             for e in errors:
                 flash(e, "error")
             return redirect(url_for("admin.settings_page"))
         changed_account = values["GMAIL_ADDRESS"] != cfg.get("GMAIL_ADDRESS", "")
+        changed_maps = "GOOGLE_MAPS_KEY" in values and values["GOOGLE_MAPS_KEY"] != cfg.get("GOOGLE_MAPS_KEY", "")
         settings_mod.save(current_app, values)
+        if changed_maps:
+            routing.forget()            # look every route up again with the other service
         settings_mod.save_contacts([
             {"name": r["contact_name"], "role": r["contact_role"], "email": r["contact_email"],
              "phone": r["contact_phone"]}
@@ -1107,9 +1325,12 @@ def settings_page():
                 settings_mod.set_state(k, "")
         flash("Settings saved.", "ok")
         return redirect(url_for("admin.settings_page"))
+    pay = settings_mod.pay_settings()
     return render_template("admin/settings.html", cfg=cfg, timezones=TIMEZONES,
                            has_password=bool(cfg.get("GMAIL_APP_PASSWORD")),
-                           contacts=settings_mod.contacts(), version=__version__)
+                           contacts=settings_mod.contacts(), version=__version__,
+                           pay={k: (_num(v) if isinstance(v, Decimal) else v) for k, v in pay.items()},
+                           has_maps_key=bool(cfg.get("GOOGLE_MAPS_KEY")), routes=routing.status())
 
 
 @bp.post("/settings/test-email")

@@ -23,7 +23,7 @@
   {% endif %}
 
   <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px;font:14px/1.6 Arial,sans-serif">
-    <tr><td style="padding-right:18px;color:#6b6457">Pay</td><td><strong>{{ pay.total|money }}</strong>{% if pay.mileage_pay > 0 %} <span style="color:#6b6457">({{ pay.base_pay|money }} fee + {{ pay.mileage_pay|money }} mileage, {{ pay.paid_miles }} mi beyond {{ concert.mileage_threshold|int }} mi)</span>{% endif %}</td></tr>
+    <tr><td style="padding-right:18px;color:#6b6457">Pay</td><td><strong>{{ pay.total|money }}</strong><span style="color:#6b6457">{% if pay.total != pay.base_pay %} ({{ pay.base_pay|money }} fee{% if pay.mileage_pay > 0 %} + {{ pay.mileage_pay|money }} mileage for {{ pay.paid_miles }} mi{% endif %}{% if pay.doubling_pay > 0 %} + {{ pay.doubling_pay|money }} {{ 'tripling' if pay.doubling == 3 else 'doubling' }}{% endif %}{% if pay.cartage_pay > 0 %} + {{ pay.cartage_pay|money }} cartage{% endif %}){% endif %}</span></td></tr>
     <tr><td style="padding-right:18px;color:#6b6457">Reply by</td><td><strong>{{ deadline|localdt }}</strong></td></tr>
   </table>
 

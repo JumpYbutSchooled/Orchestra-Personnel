@@ -31,6 +31,26 @@ class InvitationStatus(str, enum.Enum):
     EXPIRED = "expired"
 
 
+# A player's usual chair. Principal, associate concertmaster and concertmaster have their own pay.
+POSITIONS = {"section": "Section", "principal": "Principal", "assoc_cm": "Associate concertmaster",
+             "cm": "Concertmaster"}
+
+
+def parse_position(value) -> str | None:
+    """'Principal' -> 'principal', 'ACM' -> 'assoc_cm'... None if it isn't one; '' -> 'section'."""
+    s = " ".join(str(value or "").replace(".", " ").replace("-", " ").split()).lower()
+    if not s or s in ("section", "sec", "tutti", "none", "no"):
+        return "section"
+    if s in ("principal", "princ", "prin", "p", "principle"):
+        return "principal"
+    if s in ("associate concertmaster", "assoc concertmaster", "acm", "assoc cm", "associate cm", "assoc_cm",
+             "associate concert master", "assistant concertmaster"):
+        return "assoc_cm"
+    if s in ("concertmaster", "concert master", "cm", "concertmistress"):
+        return "cm"
+    return None
+
+
 class Player(db.Model):
     __tablename__ = "player"
     __table_args__ = (
@@ -49,8 +69,16 @@ class Player(db.Model):
     # Inactive players (on leave, retired) stay on file but are never invited.
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Added in 1.6 (nullable so older databases can be upgraded in place)
+    address: Mapped[str | None] = mapped_column(String(300), nullable=True)   # home street address, for driving miles
+    core: Mapped[bool | None] = mapped_column(Boolean, nullable=True)         # core member: section pay is higher
+    position: Mapped[str | None] = mapped_column(String(16), nullable=True)   # see POSITIONS; blank = section
 
     invitations: Mapped[list[Invitation]] = relationship(back_populates="player")
+
+    @property
+    def position_label(self) -> str:
+        return POSITIONS.get(self.position or "section", "Section")
 
     def __init__(self, **kw):
         if "instrument" in kw:
@@ -58,6 +86,8 @@ class Player(db.Model):
             kw["instrument_key"] = kw["instrument"].lower()
         if "email" in kw and kw["email"]:
             kw["email"] = kw["email"].strip().lower()
+        kw.setdefault("core", False)
+        kw.setdefault("position", "section")
         super().__init__(**kw)
 
     def set_instrument(self, name: str) -> None:
@@ -86,6 +116,14 @@ class Concert(db.Model):
     instrumentation: Mapped[str | None] = mapped_column(String(300), nullable=True)
     venue_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     venue_address: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Added in 1.6. base_pay is section pay for players who aren't core members; a blank rate below
+    # means the same as base_pay. A draft concert is saved but hasn't invited anyone yet.
+    pay_section_core: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    pay_principal: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    pay_assoc_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    pay_cm: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    mileage_max: Mapped[Decimal | None] = mapped_column(Numeric(10, 1), nullable=True)   # blank: no limit
+    draft: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     slots: Mapped[list[ConcertSlot]] = relationship(
         back_populates="concert", cascade="all, delete-orphan", order_by="ConcertSlot.id"
@@ -291,6 +329,11 @@ class Invitation(db.Model):
     send_attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Added in 1.6: this concert's payroll. Blank = the player's usual position, no doubling,
+    # cartage if the instrument is on the Settings list.
+    position: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    doubling: Mapped[int | None] = mapped_column(Integer, nullable=True)      # 2 = doubling, 3 = tripling
+    cartage: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     concert: Mapped[Concert] = relationship(back_populates="invitations")
     player: Mapped[Player] = relationship(back_populates="invitations")
@@ -336,6 +379,20 @@ class TestEmail(db.Model):
     text: Mapped[str] = mapped_column(Text)
     html: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class DistanceCache(db.Model):
+    """Driving miles between two addresses, looked up once (routing.py)."""
+    __tablename__ = "distance_cache"
+    __table_args__ = (UniqueConstraint("origin", "destination", name="uq_distance_route"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    origin: Mapped[str] = mapped_column(String(400))
+    destination: Mapped[str] = mapped_column(String(400))
+    miles: Mapped[Decimal | None] = mapped_column(Numeric(10, 1), nullable=True)   # one way; None: not found
+    source: Mapped[str] = mapped_column(String(16), default="")                   # google | osm
+    error: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AppSetting(db.Model):

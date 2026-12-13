@@ -45,7 +45,7 @@ def _concert(**kw):
     return Concert(**args)
 
 
-def test_compensation_beyond_threshold():
+def test_compensation_beyond_threshold(app):
     loc = ZipLocator(table=dict(ZIPS), road_factor=1.0)
     p = Player(name="P", instrument="Violin", email="p@x.org", priority_rank=1, home_zip="30100")
     pay = compensation(_concert(), p, loc)
@@ -55,21 +55,21 @@ def test_compensation_beyond_threshold():
     assert pay.total == Decimal("235.00")
 
 
-def test_compensation_within_threshold_is_base_only():
+def test_compensation_within_threshold_is_base_only(app):
     loc = ZipLocator(table=dict(ZIPS), road_factor=1.0)
     p = Player(name="P", instrument="Violin", email="p@x.org", priority_rank=1, home_zip="30010")
     pay = compensation(_concert(), p, loc)
     assert pay.paid_miles == 0 and pay.mileage_pay == 0 and pay.total == Decimal("200.00")
 
 
-def test_compensation_unknown_zip_pays_base_and_flags_it():
+def test_compensation_unknown_zip_pays_base_and_flags_it(app):
     loc = ZipLocator(table=dict(ZIPS), road_factor=1.0)
     p = Player(name="P", instrument="Violin", email="p@x.org", priority_rank=1, home_zip=None)
     pay = compensation(_concert(), p, loc)
     assert not pay.distance_known and pay.total == Decimal("200.00")
 
 
-def test_compensation_rounds_to_cents():
+def test_compensation_rounds_to_cents(app):
     loc = ZipLocator(table=dict(ZIPS), road_factor=1.0)
     p = Player(name="P", instrument="Violin", email="p@x.org", priority_rank=1, home_zip="30050")
     pay = compensation(_concert(mileage_rate=Decimal("0.655"), mileage_threshold=Decimal("0")), p, loc)

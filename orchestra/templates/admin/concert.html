@@ -5,15 +5,21 @@
 <div class="head">
   <div class="title">
     <h1>{{ concert.name }}</h1>
-    <div class="sub">{{ concert.date|longdate }} · {{ concert.base_pay|money }}{% if concert.mileage_rate > 0 %} + {{ concert.mileage_rate|money }}/mi over {{ concert.mileage_threshold|int }} mi{% endif %} · {{ concert.response_deadline_days }}-day replies · zip {{ concert.venue_zip }}</div>
+    <div class="sub">{{ concert.date|longdate }} · {{ concert.base_pay|money }}{% if concert.mileage_rate > 0 %} + {{ concert.mileage_rate|money }}/mi{% if concert.mileage_threshold %} over {{ concert.mileage_threshold|int }} mi{% endif %}{% if concert.mileage_max %} up to {{ concert.mileage_max|int }}{% endif %}{% endif %} · {{ concert.response_deadline_days }}-day replies · zip {{ concert.venue_zip }}</div>
   </div>
+  {% if not concert.draft %}
   <form method="post" action="{{ url_for('admin.concert_check', concert_id=concert.id) }}">
     <input type="hidden" name="csrf" value="{{ csrf_token }}">
-    <button class="btn quiet" title="Read new replies, expire overdue invitations and invite the next players now">Check now</button>
+    <button class="btn quiet" title="This happens automatically while the app is open. Click to read new replies, expire overdue invitations and invite the next players right now">Check now</button>
   </form>
+  {% endif %}
   <a class="btn quiet" href="{{ url_for('admin.concert_edit', concert_id=concert.id) }}">Edit details</a>
+  {% if not concert.draft %}
   <a class="btn quiet" href="{{ url_for('admin.concert_update', concert_id=concert.id) }}">Email an update</a>
+  <a class="btn quiet" href="{{ url_for('admin.concert_payroll', concert_id=concert.id) }}" title="Positions, doubling, tripling and cartage for each confirmed player">Payroll</a>
+  {% endif %}
   <a class="btn secondary" href="{{ url_for('admin.concert_export', concert_id=concert.id) }}">Export</a>
+  <a class="btn danger" href="{{ url_for('admin.concert_delete', concert_id=concert.id) }}">Delete</a>
 </div>
 
 {% set venue_line = ", ".join([concert.venue_name or "", concert.venue_address or ""]|select|list) %}
@@ -37,6 +43,15 @@
     {% if concert.links %}<div><h3>Links</h3>{% for l in concert.links %}<div><a href="{{ l.url }}" target="_blank" rel="noopener">{{ l.name or l.url }}</a>{% if l.note %} <span class="small muted">{{ l.note }}</span>{% endif %}</div>{% endfor %}</div>{% endif %}
   </div>
 </details>
+{% if concert.draft %}
+<div class="draftbar">
+  <span class="grow"><b>Not sent yet.</b> Nobody has been invited. Check the details and how many players you need, then send the invitations.</span>
+  <form method="post" action="{{ url_for('admin.concert_send', concert_id=concert.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token }}">
+    <button class="btn">Send invitations</button>
+  </form>
+</div>
+{% endif %}
 <div id="roster" data-src="{{ url_for('admin.concert_roster', concert_id=concert.id) }}">
   {% include "admin/_roster.html" %}
 </div>
@@ -74,7 +89,7 @@
       .then(function (r) { return r.ok ? r.text() : null; })
       .then(function (html) { if (html && !busy()) box.innerHTML = html; })
       .catch(function () {});
-  }, 15000);
+  }, 5000);
 })();
 </script>
 {% endblock %}

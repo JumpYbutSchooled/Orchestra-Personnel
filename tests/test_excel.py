@@ -45,7 +45,8 @@ def test_player_export_reimports_cleanly(db):
     db.session.commit()
     data = excel.export_players()
     ws = load_workbook(io.BytesIO(data)).active
-    assert [c.value for c in ws[1]] == ["Instrument", "Rank", "Name", "Email", "Home zip", "Active"]
+    assert [c.value for c in ws[1]] == ["Instrument", "Rank", "Name", "Email", "Home zip", "Active", "Address", "Core",
+                                        "Position"]
     assert ws["E2"].value == "02134"
     r = excel.import_xlsx(data)
     assert (r.created, r.updated, r.errors) == (0, 3, [])
@@ -73,10 +74,11 @@ def test_concert_export(db, make_concert):
     assert statuses[("Violin", "Violin Player3")] == "Pending"
     pay = wb["Payroll"]
     rows = [[c.value for c in r] for r in pay.iter_rows(min_row=2)]
-    assert rows[0][0] == "Violin Player1" and rows[0][-1] == 235.0
-    assert rows[1][0] == "Cello Player1" and rows[1][-1] == 200.0
-    assert rows[-1][0] == "Total" and rows[-1][-1] == "=SUM(G2:G3)"
-    assert pay["G2"].number_format == excel.MONEY
+    total = [c.value for c in pay[1]].index("Total pay")
+    assert rows[0][0] == "Violin Player1" and rows[0][total] == 235.0 and rows[0][-1] == "Zip code (estimate)"
+    assert rows[1][0] == "Cello Player1" and rows[1][total] == 200.0
+    assert rows[-1][0] == "Total" and rows[-1][total] == "=SUM(J2:J3)"
+    assert pay["J2"].number_format == excel.MONEY
 
 
 def test_payroll_export_across_concerts(db, make_concert):
@@ -88,7 +90,7 @@ def test_payroll_export_across_concerts(db, make_concert):
         invites.respond(i.token, True, now=T0)
     wb = load_workbook(io.BytesIO(excel.export_payroll()))
     by_player = [[c.value for c in r] for r in wb["By player"].iter_rows(min_row=2)]
-    assert by_player == [["Flute Player1", "flute1@example.com", 2, 400.0, 0.0, 400.0]]
+    assert by_player == [["Flute Player1", "flute1@example.com", 2, 400.0, 0.0, 0.0, 400.0]]
     only_april = load_workbook(io.BytesIO(excel.export_payroll(start=date(2030, 3, 15))))
     rows = [[c.value for c in r] for r in only_april["By concert"].iter_rows(min_row=2)]
     assert rows[0][1] == "Two" and rows[-1][1] == "Total"

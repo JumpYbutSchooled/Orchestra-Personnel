@@ -45,6 +45,11 @@
     <div><label for="p-zip">Home zip</label><input id="p-zip" name="home_zip" inputmode="numeric" maxlength="10"></div>
     <div><label for="p-rank">Rank</label><input id="p-rank" name="priority_rank" type="number" min="1" placeholder="Last"></div>
   </div>
+  <div class="grid five" style="margin-top:10px">
+    <div style="grid-column: span 3"><label for="p-addr">Home address <span class="faint">(for driving miles)</span></label><input id="p-addr" name="address" placeholder="123 Main St, Tuscaloosa, AL 35401"></div>
+    <div><label for="p-pos">Position</label><select id="p-pos" name="position">{% for k, label in positions.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
+    <div><label>&nbsp;</label><label class="check"><input type="checkbox" name="core"> Core member</label></div>
+  </div>
   <div class="row" style="margin-top:14px"><button class="btn">Add</button><button class="btn quiet" type="button" data-toggle="add-panel">Cancel</button></div>
 </form>
 
@@ -56,7 +61,7 @@
     <li><div><b>Download the template.</b> It has the right columns{% if total %}, already filled in with your {{ total }} players{% endif %}.
       <div class="hint">Save it somewhere you'll keep it, like Documents (not Downloads).</div></div>
       <a class="btn secondary" id="dl-template" href="{{ url_for('admin.player_template') }}">Download template</a></li>
-    <li><div><b>Fill it in</b> in Excel and save it: one row per player, with instrument, rank, name, email and home zip.</div></li>
+    <li><div><b>Fill it in</b> in Excel and save it: one row per player, with instrument, rank, name, email, home zip, and if you like their address, core membership and position.</div></li>
     <li><div><b>Link it.</b> Pick the file you saved. Its players are added here, and from then on it's live.
       <div class="hint" id="saved-note" hidden>Saved to <span id="saved-path"></span>.</div></div>
       <form method="post" action="{{ url_for('admin.players_file_link') }}" id="link-form" class="row">
@@ -75,6 +80,11 @@
 </div>
 {% endif %}
 
+{% if shared %}
+<div class="notice warn"><span>Some players share a rank: {% for inst, ranks in shared.items() %}<b>{{ inst }}</b> #{{ ranks|join(', #') }}{{ '; ' if not loop.last }}{% endfor %}.
+  When two players have the same rank, the one added first is asked first. To choose, give them different ranks: typing a rank that's taken here moves the others down one.</span></div>
+{% endif %}
+
 {% for group in groups %}
 {% set first = group[0] %}
 <section class="group" id="i-{{ first.instrument_key }}">
@@ -85,10 +95,10 @@
     <tbody>
     {% for p in group %}
       <tr class="prow {{ '' if p.active else 'off' }}" data-q="{{ (p.name ~ ' ' ~ p.email)|lower }}">
-        <td class="rk num">{{ p.priority_rank }}</td>
-        <td>{{ p.name }}{% if not p.active %} <span class="pill muted">inactive</span>{% endif %}</td>
+        <td class="rk num">{% if p.priority_rank in shared.get(first.instrument, []) %}<span class="pill warn" title="Another {{ first.instrument }} player has this rank">{{ p.priority_rank }}</span>{% else %}{{ p.priority_rank }}{% endif %}</td>
+        <td>{{ p.name }}{% if p.position and p.position != 'section' %} <span class="pill info">{{ p.position_label }}</span>{% endif %}{% if p.core %} <span class="pill muted">core</span>{% endif %}{% if not p.active %} <span class="pill muted">inactive</span>{% endif %}</td>
         <td class="email">{{ p.email }}</td>
-        <td class="num small">{% if not p.home_zip %}<span class="pill warn" title="No mileage is paid without a zip">no zip</span>{% elif p.id in unknown_zip %}{{ p.home_zip }} <span class="pill warn">unknown</span>{% else %}<span class="muted">{{ p.home_zip }}</span>{% endif %}</td>
+        <td class="num small">{% if not p.home_zip and not p.address %}<span class="pill warn" title="No mileage is paid without an address or zip">no zip</span>{% elif p.id in unknown_zip %}{{ p.home_zip }} <span class="pill warn">unknown</span>{% else %}<span class="muted" title="{{ p.address or 'No street address: mileage is estimated from the zip code' }}">{{ p.home_zip or '' }}</span>{% endif %}{% if p.id in bad_address %} <span class="pill warn" title="The map service couldn't find {{ p.address }}. Mileage is estimated from the zip code until it's fixed.">address not found</span>{% elif not p.address and p.home_zip %} <span class="faint" title="Add a home address for real driving miles">est.</span>{% endif %}</td>
         <td class="act"><button class="link small" type="button" data-edit="e-{{ p.id }}">Edit</button></td>
       </tr>
       <tr class="edit-row" id="e-{{ p.id }}" hidden>
@@ -101,6 +111,11 @@
               <div><label>Email</label><input name="email" type="email" value="{{ p.email }}" required></div>
               <div><label>Home zip</label><input name="home_zip" value="{{ p.home_zip or '' }}"></div>
               <div><label>Rank</label><input name="priority_rank" type="number" min="1" value="{{ p.priority_rank }}"></div>
+            </div>
+            <div class="grid five" style="margin-top:10px">
+              <div style="grid-column: span 3"><label>Home address <span class="faint">(for driving miles)</span></label><input name="address" value="{{ p.address or '' }}" placeholder="123 Main St, Tuscaloosa, AL 35401"></div>
+              <div><label>Position</label><select name="position">{% for k, label in positions.items() %}<option value="{{ k }}" {{ 'selected' if k == (p.position or 'section') }}>{{ label }}</option>{% endfor %}</select></div>
+              <div><label>&nbsp;</label><label class="check"><input type="checkbox" name="core" {{ 'checked' if p.core }}> Core member</label></div>
             </div>
             <div class="row" style="margin-top:12px">
               <label class="check"><input type="checkbox" name="active" {{ 'checked' if p.active }}> Active</label>

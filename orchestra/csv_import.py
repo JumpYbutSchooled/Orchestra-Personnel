@@ -1,7 +1,7 @@
 """Player CSV import.
 
 Required columns: name, instrument, email. Optional: priority_rank (or rank),
-home_zip (or zip), active. Headers are case-insensitive.
+home_zip (or zip), active, address, core, position. Headers are case-insensitive.
 
 A row whose (instrument, email) already exists updates that player. If
 priority_rank is blank, the player goes to the bottom of that instrument's
@@ -18,7 +18,7 @@ from sqlalchemy import func
 
 from .extensions import db
 from .geo import normalize_zip
-from .models import Player, instrument_key, normalize_instrument
+from .models import Player, instrument_key, normalize_instrument, parse_position
 
 ALIASES = {
     "name": "name", "player": "name", "full name": "name",
@@ -28,9 +28,17 @@ ALIASES = {
     "home_zip": "home_zip", "home zip": "home_zip", "zip": "home_zip", "priority rank": "priority_rank", "zip code": "home_zip", "zipcode": "home_zip",
     "postal code": "home_zip",
     "active": "active",
+    "address": "address", "home address": "address", "street address": "address", "street": "address",
+    "core": "core", "core member": "core", "core?": "core",
+    "position": "position", "chair": "position", "role": "position",
     "id": "id", "player id": "id",      # the live players file's own column (player_file.py)
 }
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+NO_WORDS = ("0", "no", "false", "n", "inactive", "")
+
+
+def yes(value: str) -> bool:
+    return str(value or "").strip().lower() not in NO_WORDS
 
 
 def _cell(v) -> str:
@@ -113,6 +121,14 @@ def import_records(fieldnames, records, first_line: int = 2) -> ImportReport:
         if zip_s and not z:
             report.errors.append(f"Line {lineno}: zip '{zip_s}' isn't a US zip code (imported without it).")
         active = row.get("active", "").lower() not in ("0", "no", "false", "n", "inactive")
+        position = None
+        if row.get("position"):
+            position = parse_position(row["position"])
+            if position is None:
+                report.errors.append(f"Line {lineno}: position '{row['position']}' isn't Section, Principal, "
+                                     "Associate concertmaster or Concertmaster (imported without it).")
+        address = " ".join(row.get("address", "").split()) or None
+        core = yes(row["core"]) if "core" in row else None
 
         key = instrument_key(inst)
         player = db.session.scalar(
@@ -125,11 +141,18 @@ def import_records(fieldnames, records, first_line: int = 2) -> ImportReport:
                 player.home_zip = z
             if "active" in row and row["active"]:
                 player.active = active
+            if address:
+                player.address = address
+            if core is not None:
+                player.core = core
+            if position:
+                player.position = position
             report.updated += 1
         else:
             db.session.add(Player(name=name, instrument=inst, email=email,
                                   priority_rank=rank if rank is not None else bottom_rank(key),
-                                  home_zip=z, active=active))
+                                  home_zip=z, active=active, address=address, core=bool(core),
+                                  position=position or "section"))
             report.created += 1
         db.session.flush()
     db.session.commit()

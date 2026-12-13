@@ -6,7 +6,7 @@
   <p style="margin:0 0 4px;font:12px/1.4 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#8a7f6a">{{ org_name }}</p>
   <h1 style="margin:0 0 16px;font-size:25px;font-weight:normal">You're confirmed</h1>
   <p style="margin:0 0 16px;font-size:16px;line-height:1.5">Hello {{ player.name }}, you're on <strong>{{ slot.instrument }}</strong> for <strong>{{ concert.name }}</strong>{% if not concert.services %} on <strong>{{ concert.date|longdate }}</strong>{% endif %}.</p>
-  <p style="margin:0;font:14px/1.6 Arial,sans-serif">Pay: <strong>{{ pay.total|money }}</strong>{% if pay.mileage_pay > 0 %} <span style="color:#6b6457">({{ pay.base_pay|money }} fee + {{ pay.mileage_pay|money }} mileage)</span>{% endif %}</p>
+  <p style="margin:0;font:14px/1.6 Arial,sans-serif">Pay: <strong>{{ pay.total|money }}</strong><span style="color:#6b6457">{% if pay.total != pay.base_pay %} ({{ pay.base_pay|money }} fee{% if pay.mileage_pay > 0 %} + {{ pay.mileage_pay|money }} mileage for {{ pay.paid_miles }} mi{% endif %}{% if pay.doubling_pay > 0 %} + {{ pay.doubling_pay|money }} {{ 'tripling' if pay.doubling == 3 else 'doubling' }}{% endif %}{% if pay.cartage_pay > 0 %} + {{ pay.cartage_pay|money }} cartage{% endif %}){% endif %}</span></p>
 
   {% include "email/_details.html" %}
 

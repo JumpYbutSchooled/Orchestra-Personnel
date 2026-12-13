@@ -14,7 +14,8 @@ from .clock import utcnow
 from .csv_import import ImportReport, header_key, import_records
 from .extensions import db
 from .models import Concert, Invitation, InvitationStatus as S, Player
-from .pay import compensation
+from .pay import for_invitation
+from .settings import pay_settings
 
 MONEY = '"$"#,##0.00'
 HEADER_FILL = PatternFill("solid", fgColor="2C4A6E")
@@ -101,10 +102,12 @@ def _f(d: Decimal | None):
 def export_players() -> bytes:
     from .views.admin import score_order
     wb = Workbook()
-    ws = _sheet(wb, "Players", ["Instrument", "Rank", "Name", "Email", "Home zip", "Active"], first=True)
+    ws = _sheet(wb, "Players", ["Instrument", "Rank", "Name", "Email", "Home zip", "Active", "Address", "Core",
+                                "Position"], first=True)
     players = db.session.scalars(db.select(Player)).all()
     for p in sorted(players, key=lambda p: (score_order(p.instrument), p.priority_rank, p.id)):
-        ws.append([p.instrument, p.priority_rank, p.name, p.email, p.home_zip or "", "Yes" if p.active else "No"])
+        ws.append([p.instrument, p.priority_rank, p.name, p.email, p.home_zip or "", "Yes" if p.active else "No",
+                   p.address or "", "Yes" if p.core else "No", p.position_label])
     for c in ws["E"][1:]:
         c.number_format = "@"          # keep leading zeros on zips
     _finish(ws)
@@ -125,8 +128,8 @@ def export_concert(concert: Concert) -> bytes:
     ws.delete_rows(1)
     rows = [
         ("Concert", concert.name), ("Date", concert.date), ("Venue zip", concert.venue_zip),
-        ("Base pay", _f(concert.base_pay)), ("Mileage rate ($/mile)", _f(concert.mileage_rate)),
-        ("Mileage paid beyond (miles)", _f(concert.mileage_threshold)),
+        ("Section pay", _f(concert.base_pay)), ("Mileage rate ($/mile)", _f(concert.mileage_rate)),
+        ("Mileage: minimum miles", _f(concert.mileage_threshold)),
         ("Days to reply", concert.response_deadline_days),
         ("Repertoire", "\n".join(f"{i}. {p.label}" + (f"  [{p.instrumentation}]" if p.instrumentation else "")
                                  for i, p in enumerate(concert.pieces, 1)) or concert.repertoire or ""),
@@ -150,6 +153,13 @@ def export_concert(concert: Concert) -> bytes:
     ws["B4"].number_format = MONEY
     ws["B9"].number_format = "yyyy-mm-dd h:mm AM/PM"
     ws["B8"].alignment = Alignment(wrap_text=True, vertical="top")
+    for label, v in (("Section pay, core members", concert.pay_section_core), ("Principal pay", concert.pay_principal),
+                     ("Associate concertmaster pay", concert.pay_assoc_cm), ("Concertmaster pay", concert.pay_cm),
+                     ("Mileage: maximum miles", concert.mileage_max)):
+        if v is not None:
+            ws.append([label, _f(v)])
+            if "pay" in label:
+                ws.cell(ws.max_row, 2).number_format = MONEY
     ws.append([])
     ws.append(["Instrument", "Needed", "Accepted", "Pending", "Still open"])
     hdr = ws.max_row
@@ -167,12 +177,14 @@ def export_concert(concert: Concert) -> bytes:
         ws.column_dimensions[col].width = 12
 
     # Roster: everyone invited
-    ws = _sheet(wb, "Roster", ["Instrument", "Status", "Rank", "Name", "Email", "Home zip", "Miles (one way)",
-                               "Base pay", "Mileage pay", "Total pay", "Invited", "Replied", "Reply due"])
+    s = pay_settings()
+    miles_head = "Miles (round trip)" if s["MILEAGE_ROUND_TRIP"] else "Miles (one way)"
+    ws = _sheet(wb, "Roster", ["Instrument", "Status", "Rank", "Name", "Email", "Home zip", miles_head,
+                               "Fee", "Mileage pay", "Total pay", "Invited", "Replied", "Reply due"])
     slot_name = {s.id: s.instrument for s in concert.slots}
     for inv in sorted(invs, key=lambda i: (score_order(slot_name[i.slot_id]), STATUS_ORDER[i.status],
                                            i.player.priority_rank)):
-        pay = compensation(concert, inv.player, locator)
+        pay = for_invitation(inv, locator, s)
         ws.append([slot_name[inv.slot_id], STATUS_LABEL[inv.status], inv.player.priority_rank, inv.player.name,
                    inv.player.email, inv.player.home_zip or "", _f(pay.miles), _f(pay.base_pay),
                    _f(pay.mileage_pay), _f(pay.total), _local(inv.sent_at), _local(inv.responded_at),
@@ -180,22 +192,49 @@ def export_concert(concert: Concert) -> bytes:
     for col in "KLM":
         for c in ws[col][1:]:
             c.number_format = "yyyy-mm-dd h:mm AM/PM"
-    _finish(ws, money_cols=("Base pay", "Mileage pay", "Total pay"))
+    _finish(ws, money_cols=("Fee", "Mileage pay", "Total pay"))
 
     # Payroll: accepted players only, with a total
-    ws = _sheet(wb, "Payroll", ["Name", "Email", "Instrument", "Miles (one way)", "Base pay", "Mileage pay", "Total pay"])
+    ws = _sheet(wb, "Payroll", PAYROLL_HEADERS(s))
     accepted = [i for i in invs if i.status == S.ACCEPTED]
     for inv in sorted(accepted, key=lambda i: (score_order(slot_name[i.slot_id]), i.player.priority_rank)):
-        pay = compensation(concert, inv.player, locator)
-        ws.append([inv.player.name, inv.player.email, slot_name[inv.slot_id], _f(pay.miles),
-                   _f(pay.base_pay), _f(pay.mileage_pay), _f(pay.total)])
-    if accepted:
-        n = ws.max_row
-        ws.append(["Total", None, None, None, f"=SUM(E2:E{n})", f"=SUM(F2:F{n})", f"=SUM(G2:G{n})"])
-        for c in ws[ws.max_row]:
-            c.font = Font(bold=True)
-    _finish(ws, money_cols=("Base pay", "Mileage pay", "Total pay"))
+        ws.append(_payroll_row(inv, for_invitation(inv, locator, s)))
+    _payroll_total(ws, first_money="F", label_col=1)
+    _finish(ws, money_cols=PAYROLL_MONEY)
     return _save(wb)
+
+
+PAYROLL_MONEY = ("Fee", "Doubling", "Cartage", "Mileage pay", "Total pay")
+
+
+def PAYROLL_HEADERS(s: dict) -> list[str]:          # noqa: N802 - reads like the constant it almost is
+    miles = "Miles (round trip)" if s["MILEAGE_ROUND_TRIP"] else "Miles (one way)"
+    return ["Name", "Email", "Instrument", "Position", miles, "Fee", "Doubling", "Cartage", "Mileage pay",
+            "Total pay", "Miles from"]
+
+
+def _payroll_row(inv, pay) -> list:
+    dbl = {2: "Doubling", 3: "Tripling"}.get(pay.doubling)
+    return [inv.player.name, inv.player.email, inv.slot.instrument, pay.position_label, _f(pay.miles),
+            _f(pay.base_pay), _f(pay.doubling_pay) if dbl else None, _f(pay.cartage_pay) if pay.cartage else None,
+            _f(pay.mileage_pay), _f(pay.total),
+            {"driving": "Home address (driving)", "estimate": "Zip code (estimate)"}.get(pay.miles_source, "")]
+
+
+def _payroll_total(ws, first_money: str, label_col: int) -> None:
+    """A bold Total row summing the money columns (first_money and the four after it)."""
+    if ws.max_row < 2:
+        return
+    n = ws.max_row
+    start = ord(first_money) - ord("A")
+    row = [None] * (start + 5)
+    row[label_col - 1] = "Total"
+    for i in range(5):
+        col = chr(ord(first_money) + i)
+        row[start + i] = f"=SUM({col}2:{col}{n})"
+    ws.append(row)
+    for c in ws[ws.max_row]:
+        c.font = Font(bold=True)
 
 
 def export_payroll(start: date | None = None, end: date | None = None) -> bytes:
@@ -208,32 +247,32 @@ def export_payroll(start: date | None = None, end: date | None = None) -> bytes:
         q = q.where(Concert.date <= end)
     concerts = db.session.scalars(q).all()
     wb = Workbook()
-    ws = _sheet(wb, "By concert", ["Date", "Concert", "Instrument", "Name", "Email", "Miles (one way)",
-                                   "Base pay", "Mileage pay", "Total pay"], first=True)
+    s = pay_settings()
+    ws = _sheet(wb, "By concert", ["Date", "Concert"] + PAYROLL_HEADERS(s), first=True)
     per_player: dict[str, dict] = {}
     for c in concerts:
+        if c.draft:
+            continue
         invs = db.session.scalars(db.select(Invitation).where(Invitation.concert_id == c.id,
                                                               Invitation.status == S.ACCEPTED)).all()
         for inv in sorted(invs, key=lambda i: (i.slot.instrument, i.player.priority_rank)):
-            pay = compensation(c, inv.player, locator)
-            ws.append([c.date, c.name, inv.slot.instrument, inv.player.name, inv.player.email,
-                       _f(pay.miles), _f(pay.base_pay), _f(pay.mileage_pay), _f(pay.total)])
-            agg = per_player.setdefault(inv.player.email, {"name": inv.player.name, "n": 0,
-                                                          "base": Decimal(0), "mileage": Decimal(0)})
+            pay = for_invitation(inv, locator, s)
+            ws.append([c.date, c.name] + _payroll_row(inv, pay))
+            agg = per_player.setdefault(inv.player.email, {"name": inv.player.name, "n": 0, "fee": Decimal(0),
+                                                          "extras": Decimal(0), "mileage": Decimal(0)})
             agg["n"] += 1
-            agg["base"] += pay.base_pay
+            agg["fee"] += pay.base_pay
+            agg["extras"] += pay.extras
             agg["mileage"] += pay.mileage_pay
     for c in ws["A"][1:]:
         c.number_format = "yyyy-mm-dd"
-    if ws.max_row > 1:
-        n = ws.max_row
-        ws.append([None, "Total", None, None, None, None, f"=SUM(G2:G{n})", f"=SUM(H2:H{n})", f"=SUM(I2:I{n})"])
-        for c in ws[ws.max_row]:
-            c.font = Font(bold=True)
-    _finish(ws, money_cols=("Base pay", "Mileage pay", "Total pay"))
+    _payroll_total(ws, first_money="H", label_col=2)
+    _finish(ws, money_cols=PAYROLL_MONEY)
 
-    ws = _sheet(wb, "By player", ["Name", "Email", "Concerts", "Base pay", "Mileage pay", "Total pay"])
+    ws = _sheet(wb, "By player", ["Name", "Email", "Concerts", "Fees", "Doubling and cartage", "Mileage pay",
+                                  "Total pay"])
     for email, a in sorted(per_player.items(), key=lambda kv: kv[1]["name"].lower()):
-        ws.append([a["name"], email, a["n"], _f(a["base"]), _f(a["mileage"]), _f(a["base"] + a["mileage"])])
-    _finish(ws, money_cols=("Base pay", "Mileage pay", "Total pay"))
+        ws.append([a["name"], email, a["n"], _f(a["fee"]), _f(a["extras"]), _f(a["mileage"]),
+                   _f(a["fee"] + a["extras"] + a["mileage"])])
+    _finish(ws, money_cols=("Fees", "Doubling and cartage", "Mileage pay", "Total pay"))
     return _save(wb)

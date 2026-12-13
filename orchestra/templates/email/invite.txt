@@ -9,7 +9,7 @@
 {% if concert.message %}
 {{ concert.message }}
 {% endif %}
-Pay: {{ pay.total|money }}{% if pay.mileage_pay > 0 %} ({{ pay.base_pay|money }} fee + {{ pay.mileage_pay|money }} mileage for {{ pay.paid_miles }} mi beyond {{ concert.mileage_threshold|int }} mi){% endif %}
+Pay: {{ pay.total|money }}{% if pay.total != pay.base_pay %} ({{ pay.base_pay|money }} fee{% if pay.mileage_pay > 0 %} + {{ pay.mileage_pay|money }} mileage for {{ pay.paid_miles }} mi{% endif %}{% if pay.doubling_pay > 0 %} + {{ pay.doubling_pay|money }} {{ 'tripling' if pay.doubling == 3 else 'doubling' }}{% endif %}{% if pay.cartage_pay > 0 %} + {{ pay.cartage_pay|money }} cartage{% endif %}){% endif %}
 Reply by: {{ deadline|localdt }}. If we don't hear from you by then, the spot goes to the next player on the list.
 {% if test_copy %}
 (Their copy has the answer links or buttons here.)

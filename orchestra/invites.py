@@ -85,7 +85,7 @@ def _fill_slot_tx(slot_id: int, today: date) -> list[int]:
     """Invite next-in-line players into any open seats. Commits. Returns new invitation ids."""
     try:
         slot = _lock_slot(slot_id)
-        if slot.concert.date < today:
+        if slot.concert.date < today or slot.concert.draft:      # a draft hasn't been sent yet
             db.session.commit()
             return []
         n = open_seats(slot)
@@ -144,14 +144,20 @@ def set_details(concert: Concert, *, pieces=None, services=None, links=None, **f
                          for i, l in enumerate(links)]
 
 
+PAY_FIELDS = ("pay_section_core", "pay_principal", "pay_assoc_cm", "pay_cm")
+
+
 def create_concert(*, name: str, date: date, venue_zip: str, repertoire: str = "",
-                   base_pay=0, mileage_rate=0, mileage_threshold=0,
+                   base_pay=0, mileage_rate=0, mileage_threshold=0, mileage_max=None,
+                   pay_section_core=None, pay_principal=None, pay_assoc_cm=None, pay_cm=None,
+                   send: bool = True,
                    response_deadline_days: int = 3,
                    slots: list[tuple[str, int]] | dict[str, int],
                    pieces=None, services=None, links=None,
                    message: str = "", instrumentation: str = "", venue_name: str = "", venue_address: str = "",
                    now: datetime | None = None) -> Concert:
-    """Create a concert and email the top N players per instrument."""
+    """Create a concert and email the top N players per instrument (send=False: save it as a
+    draft that invites nobody until send_invitations)."""
     from .geo import normalize_zip
 
     items = list(slots.items()) if isinstance(slots, dict) else list(slots)
@@ -174,7 +180,9 @@ def create_concert(*, name: str, date: date, venue_zip: str, repertoire: str = "
     concert = Concert(
         name=name.strip(), date=date, venue_zip=normalize_zip(venue_zip) or venue_zip.strip(),
         repertoire=repertoire or "", base_pay=base_pay, mileage_rate=mileage_rate,
-        mileage_threshold=mileage_threshold, response_deadline_days=int(response_deadline_days),
+        mileage_threshold=mileage_threshold, mileage_max=mileage_max or None,
+        response_deadline_days=int(response_deadline_days), draft=not send,
+        pay_section_core=pay_section_core, pay_principal=pay_principal, pay_assoc_cm=pay_assoc_cm, pay_cm=pay_cm,
     )
     for inst, count in merged.values():
         concert.slots.append(ConcertSlot(instrument=inst, needed_count=count))
@@ -183,8 +191,16 @@ def create_concert(*, name: str, date: date, venue_zip: str, repertoire: str = "
                 venue_address=venue_address)
     db.session.add(concert)
     db.session.commit()
-    fill_concert(concert, now)
+    if send:
+        fill_concert(concert, now)
     return concert
+
+
+def send_invitations(concert: Concert, now: datetime | None = None) -> list[int]:
+    """A draft concert goes live: invite the top of each list. Returns the new invitation ids."""
+    concert.draft = False
+    db.session.commit()
+    return fill_concert(concert, now)
 
 
 # --------------------------------------------------------------------------- responses
@@ -408,7 +424,7 @@ def tick(now: datetime | None = None) -> dict:
     result["updates"] = updates.retry_failed(now)
     result["expired"] = len(expire_overdue(now)) if inbox_ok else 0
     slot_ids = db.session.scalars(
-        db.select(ConcertSlot.id).join(Concert).where(Concert.date >= now.date())
+        db.select(ConcertSlot.id).join(Concert).where(Concert.date >= now.date(), Concert.draft.isnot(True))
         .order_by(ConcertSlot.id)
     ).all()
     result["invited"] = len(fill_slots(slot_ids, now))

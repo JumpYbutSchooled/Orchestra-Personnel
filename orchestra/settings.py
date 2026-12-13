@@ -17,7 +17,22 @@ EDITABLE = {
     "EMAIL_BACKEND": str,        # gmail | console | resend
     "GMAIL_ADDRESS": str,
     "GMAIL_APP_PASSWORD": "secret",
+    # Pay (see pay_settings). Mileage rate/min/max are copied into each new concert.
+    "MILEAGE_RATE": str,         # $ per mile
+    "MILEAGE_MIN": str,          # nothing is paid under this many miles
+    "MILEAGE_MAX": str,          # miles above this aren't paid; blank = no limit
+    "MILEAGE_MODE": str,         # over: pay the miles over the minimum | all: pay every mile once over it
+    "MILEAGE_ROUND_TRIP": str,   # "1": count miles there and back
+    "DOUBLING_PAY": str,
+    "TRIPLING_PAY": str,
+    "CARTAGE_PAY": str,
+    "CARTAGE_INSTRUMENTS": str,  # comma list: these get cartage unless it's unticked on the payroll page
+    "GOOGLE_MAPS_KEY": "secret", # optional: driving miles from Google instead of OpenStreetMap
 }
+
+PAY_DEFAULTS = {"MILEAGE_RATE": "0", "MILEAGE_MIN": "0", "MILEAGE_MAX": "", "MILEAGE_MODE": "over",
+                "MILEAGE_ROUND_TRIP": "0", "DOUBLING_PAY": "0", "TRIPLING_PAY": "0", "CARTAGE_PAY": "0",
+                "CARTAGE_INSTRUMENTS": "Tuba, Bass, Harp, Timpani"}
 
 # Internal state that also lives in the settings table.
 STATE_KEYS = ("INBOX_UIDVALIDITY", "INBOX_LAST_UID", "INBOX_LAST_CHECK", "INBOX_LAST_ERROR")
@@ -61,6 +76,37 @@ def save(app: Flask, values: dict) -> None:
             row.value = stored
     db.session.commit()
     apply(app)
+
+
+def _dec(value, default=None):
+    from decimal import Decimal, InvalidOperation
+    try:
+        s = str(value).replace("$", "").replace(",", "").strip()
+        return Decimal(s) if s else default
+    except (InvalidOperation, ValueError):
+        return default
+
+
+def pay_settings() -> dict:
+    """The pay settings, as Decimals (MILEAGE_MAX None = no limit). A database from before these
+    settings existed takes the mileage rate and minimum from its most recent concert."""
+    from decimal import Decimal
+
+    from flask import current_app
+    cfg = current_app.config
+    raw = {k: cfg.get(k, d) for k, d in PAY_DEFAULTS.items()}
+    if "MILEAGE_RATE" not in cfg and "MILEAGE_MIN" not in cfg:
+        from .models import Concert
+        last = db.session.scalars(db.select(Concert).order_by(Concert.created_at.desc(), Concert.id.desc())).first()
+        if last is not None:
+            raw["MILEAGE_RATE"], raw["MILEAGE_MIN"] = last.mileage_rate or 0, last.mileage_threshold or 0
+    out = {k: _dec(raw[k], Decimal("0")) for k in ("MILEAGE_RATE", "MILEAGE_MIN", "DOUBLING_PAY",
+                                                  "TRIPLING_PAY", "CARTAGE_PAY")}
+    out["MILEAGE_MAX"] = _dec(raw["MILEAGE_MAX"])
+    out["MILEAGE_MODE"] = "all" if raw["MILEAGE_MODE"] == "all" else "over"
+    out["MILEAGE_ROUND_TRIP"] = str(raw["MILEAGE_ROUND_TRIP"]) == "1"
+    out["CARTAGE_INSTRUMENTS"] = [s.strip() for s in str(raw["CARTAGE_INSTRUMENTS"]).split(",") if s.strip()]
+    return out
 
 
 def get_state(key: str, default: str = "") -> str:

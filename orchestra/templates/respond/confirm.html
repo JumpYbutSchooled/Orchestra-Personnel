@@ -9,7 +9,7 @@
     <dl>
       <dt>Date</dt><dd>{{ concert.date|longdate }}</dd>
       <dt>Part</dt><dd>{{ slot.instrument }}</dd>
-      <dt>Pay</dt><dd>{{ pay.total|money }}{% if pay.mileage_pay > 0 %} <span class="muted">({{ pay.base_pay|money }} + {{ pay.mileage_pay|money }} mileage)</span>{% endif %}</dd>
+      <dt>Pay</dt><dd>{{ pay.total|money }}<span class="muted">{% if pay.total != pay.base_pay %} ({{ pay.base_pay|money }} fee{% if pay.mileage_pay > 0 %} + {{ pay.mileage_pay|money }} mileage for {{ pay.paid_miles }} mi{% endif %}{% if pay.doubling_pay > 0 %} + {{ pay.doubling_pay|money }} {{ 'tripling' if pay.doubling == 3 else 'doubling' }}{% endif %}{% if pay.cartage_pay > 0 %} + {{ pay.cartage_pay|money }} cartage{% endif %}){% endif %}</span></dd>
       {% if concert.repertoire %}<dt>Repertoire</dt><dd>{{ concert.repertoire }}</dd>{% endif %}
     </dl>
 

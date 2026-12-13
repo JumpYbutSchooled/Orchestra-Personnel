@@ -9,7 +9,7 @@ from flask import Blueprint, abort, current_app, render_template
 from .. import invites
 from ..extensions import db
 from ..models import Invitation, InvitationStatus as S
-from ..pay import compensation
+from ..pay import for_invitation
 
 bp = Blueprint("respond", __name__, url_prefix="/r")
 
@@ -24,7 +24,7 @@ def _load(token: str) -> Invitation:
 def _ctx(inv: Invitation, **extra):
     return dict(
         inv=inv, concert=inv.concert, player=inv.player, slot=inv.slot,
-        pay=compensation(inv.concert, inv.player, current_app.extensions["orchestra"].locator),
+        pay=for_invitation(inv, current_app.extensions["orchestra"].locator),
         org_name=current_app.config["ORG_NAME"], **extra,
     )
 

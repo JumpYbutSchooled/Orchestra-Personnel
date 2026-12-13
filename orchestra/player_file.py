@@ -39,13 +39,16 @@ from .clock import utcnow
 from .csv_import import EMAIL_RE, _cell, header_key
 from .extensions import db
 from .geo import normalize_zip
-from .models import Invitation, Player, instrument_key, normalize_instrument
+from .models import POSITIONS, Invitation, Player, instrument_key, normalize_instrument, parse_position
 
 log = logging.getLogger(__name__)
 
-HEADERS = ["Instrument", "Rank", "Name", "Email", "Home zip", "Active", "ID"]
-KEYS = ["instrument", "priority_rank", "name", "email", "home_zip", "active", "id"]
-FIELDS = ("name", "instrument", "email", "priority_rank", "home_zip", "active")
+HEADERS = ["Instrument", "Rank", "Name", "Email", "Home zip", "Active", "ID", "Address", "Core", "Position"]
+KEYS = ["instrument", "priority_rank", "name", "email", "home_zip", "active", "id", "address", "core", "position"]
+FIELDS = ("name", "instrument", "email", "priority_rank", "home_zip", "active", "address", "core", "position")
+# Added in 1.6: a file made before then doesn't have these columns. A missing column changes nothing
+# (it's added the next time the app writes the file).
+NEWER = ("address", "core", "position")
 EXTENSIONS = (".xlsx", ".xlsm")
 
 HEADER_FILL = PatternFill("solid", fgColor="2C4A6E")
@@ -97,7 +100,8 @@ def _stamp(st: os.stat_result) -> str:
 
 def _fields(p: Player) -> dict:
     return {"name": p.name, "instrument": p.instrument, "email": p.email,
-            "priority_rank": p.priority_rank, "home_zip": p.home_zip, "active": bool(p.active)}
+            "priority_rank": p.priority_rank, "home_zip": p.home_zip, "active": bool(p.active),
+            "address": p.address or None, "core": bool(p.core), "position": p.position or "section"}
 
 
 def _ordered_players() -> list[Player]:
@@ -179,8 +183,19 @@ def _row(line: int, rec: dict) -> Row:
         if not z:
             return bad(f"zip '{rec['home_zip']}' isn't a 5-digit US zip code")
     active = rec.get("active", "").lower() not in ("0", "no", "false", "n", "inactive")
-    return Row(line, rid, {"name": name, "instrument": inst, "email": email,
-                           "priority_rank": rank, "home_zip": z, "active": active}, key=key)
+    fields = {"name": name, "instrument": inst, "email": email, "priority_rank": rank, "home_zip": z,
+              "active": active}
+    if "address" in rec:
+        fields["address"] = " ".join(rec["address"].split()) or None
+    if "core" in rec:
+        fields["core"] = rec["core"].lower() not in ("0", "no", "false", "n", "")
+    if "position" in rec:
+        pos = parse_position(rec["position"])
+        if pos is None:
+            return bad(f"position '{rec['position']}' isn't Section, Principal, Associate concertmaster "
+                       "or Concertmaster")
+        fields["position"] = pos
+    return Row(line, rid, fields, key=key)
 
 
 def read_rows(data: bytes) -> list[Row]:
@@ -236,17 +251,31 @@ class Report:
         return out + self.problems
 
 
+def _current(p: Player, f: str):
+    """A player's value as the file would show it (players from before 1.6 have core/position blank)."""
+    v = getattr(p, f)
+    if f == "core":
+        return bool(v)
+    if f == "position":
+        return v or "section"
+    if f == "address":
+        return v or None
+    return v
+
+
 def _apply(p: Player, vals: dict, base: dict | None, by_key: dict, report: Report, line: int) -> None:
     """Copy the fields the file changed (all given ones when there's no base) onto p."""
     new = {}
     for f in FIELDS:
+        if f not in vals:
+            continue                    # the file has no such column (made before 1.6)
         v = vals[f]
         if base is None:
             if v is None:
                 continue
         elif v == base.get(f) or (v is None and f == "priority_rank"):
             continue                    # the file didn't change this one
-        if v != getattr(p, f):
+        if v != _current(p, f):
             new[f] = v
     if not new:
         return
@@ -310,7 +339,9 @@ def _merge(rows: list[Row], base: dict[int, dict] | None) -> tuple[Report, dict[
                 rank = next_rank[key]
                 next_rank[key] += 1
             p = Player(name=vals["name"], instrument=vals["instrument"], email=vals["email"],
-                       priority_rank=rank, home_zip=vals["home_zip"], active=vals["active"])
+                       priority_rank=rank, home_zip=vals["home_zip"], active=vals["active"],
+                       address=vals.get("address"), core=bool(vals.get("core")),
+                       position=vals.get("position") or "section")
             db.session.add(p)
             db.session.flush()
             players[p.id] = p
@@ -354,18 +385,27 @@ def _new_workbook() -> Workbook:
     ws.append(HEADERS)
     _style_header(ws, 1, len(HEADERS))
     ws.freeze_panes = "A2"
-    for letter, w in zip("ABCDEFG", (18, 7, 26, 32, 10, 8, 7)):
+    for letter, w in zip("ABCDEFGHIJ", (18, 7, 26, 32, 10, 8, 7, 40, 8, 22)):
         ws.column_dimensions[letter].width = w
     ws["G1"].comment = Comment("Filled in by Orchestra Personnel. Leave it blank for new players, "
                                "and don't change it.", "Orchestra Personnel")
     dv = DataValidation(type="list", formula1='"Yes,No"', allow_blank=True)
     dv.add("F2:F5000")
+    dv.add("I2:I5000")
+    ws.add_data_validation(dv)
+    dv = DataValidation(type="list", formula1='"' + ",".join(POSITIONS.values()) + '"', allow_blank=True)
+    dv.add("J2:J5000")
     ws.add_data_validation(dv)
     help_ws = wb.create_sheet("How to use")
     for line in (
         "One row per player per instrument list. Name, Instrument and Email are required.",
         "Rank: 1 is asked first. Leave it blank to put a new player at the bottom of their list.",
         "Home zip: used for mileage pay. Active: No = kept on file but never invited.",
+        "Address: the player's home street address, e.g. 123 Main St, Tuscaloosa, AL 35401. With it, mileage",
+        "  uses real driving miles instead of an estimate from the zip code.",
+        "Core: Yes for core members (they get core section pay). Position: Section, Principal,",
+        "  Associate concertmaster or Concertmaster (blank = Section); each has its own pay on the concert.",
+        "Two players with the same rank on one list: the one added first is asked first.",
         "ID: filled in by the app. Leave it blank for new players and don't change it.",
         "",
         "To make this file live: save it, then on the Players page click 'Link file...' and pick it.",
@@ -383,7 +423,9 @@ def _fill(ws, hdr: int, col: dict[str, int], players: list[Player], extras: dict
     for i, p in enumerate(players):
         r = hdr + 1 + i
         vals = {"instrument": p.instrument, "priority_rank": p.priority_rank, "name": p.name, "email": p.email,
-                "home_zip": p.home_zip or None, "active": "Yes" if p.active else "No", "id": p.id}
+                "home_zip": p.home_zip or None, "active": "Yes" if p.active else "No", "id": p.id,
+                "address": p.address or None, "core": "Yes" if p.core else "No",
+                "position": POSITIONS.get(p.position or "section", "Section")}
         for k, v in vals.items():
             cell = ws.cell(r, col[k], v)
             if k == "home_zip":

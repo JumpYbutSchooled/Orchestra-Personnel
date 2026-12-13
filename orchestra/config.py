@@ -62,7 +62,7 @@ def from_env() -> dict:
         "ROAD_FACTOR": float(os.environ.get("ROAD_FACTOR", "1.2")),
         "ZIP_FILE": os.environ.get("ZIP_FILE") or str(ROOT / "data" / "us_zips.csv"),
         "SCHEDULER_ENABLED": _bool("SCHEDULER_ENABLED", True),
-        "SCHEDULER_INTERVAL_SECONDS": int(os.environ.get("SCHEDULER_INTERVAL_SECONDS", "120")),
+        "SCHEDULER_INTERVAL_SECONDS": int(os.environ.get("SCHEDULER_INTERVAL_SECONDS", "30")),
         # How often the linked players file is checked for changes saved in Excel.
         "PLAYERS_FILE_POLL_SECONDS": int(os.environ.get("PLAYERS_FILE_POLL_SECONDS", "4")),
         # Send emails inside the request (True) or on a background thread (False).

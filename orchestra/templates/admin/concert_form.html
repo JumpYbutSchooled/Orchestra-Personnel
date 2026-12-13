@@ -5,11 +5,11 @@
 {% if editing %}
 <a class="back" href="{{ url_for('admin.concert', concert_id=concert.id) }}">← {{ concert.name }}</a>
 <div class="head"><div class="title"><h1>Edit details</h1>
-  <div class="sub">Players needed and pay can't change here. Nothing is re-sent, but emails from now on use these details.</div></div></div>
+  <div class="sub">{% if concert.draft %}No invitations have been sent yet, so the pay can still change. Players needed are set on the concert page.{% else %}Players needed and pay can't change here. Nothing is re-sent, but emails from now on use these details.{% endif %}</div></div></div>
 {% else %}
 <a class="back" href="{{ url_for('admin.concerts') }}">← Concerts</a>
 <div class="head"><div class="title"><h1>New concert</h1>
-  <div class="sub">Invitations go out to the top of each list as soon as you create it.</div></div></div>
+  <div class="sub">Create it to email the top of each list straight away, or save it and send the invitations later.</div></div></div>
 {% endif %}
 
 {% macro rows_of() %}{% set cols = [] %}{% for n in varargs %}{% set _ = cols.append(form.getlist(n)) %}{% endfor %}{{ caller(zip(*cols)|list) }}{% endmacro %}
@@ -121,15 +121,23 @@
     <p class="addrow"><button type="button" class="link small" id="add-slot">+ Add instrument</button></p>
   </div>
 
+  {% endif %}
+
+  {% if not editing or concert.draft %}
   <div class="section">
     <h2>Pay</h2>
-    <div class="grid four">
-      <div><label for="base_pay">Base ($)</label><input id="base_pay" name="base_pay" inputmode="decimal" value="{{ form.get('base_pay','') }}" placeholder="e.g. 250" required></div>
-      <div><label for="mileage_rate">Per mile ($)</label><input id="mileage_rate" name="mileage_rate" inputmode="decimal" value="{{ form.get('mileage_rate','') }}" placeholder="e.g. 0.67"></div>
-      <div><label for="mileage_threshold">Miles unpaid</label><input id="mileage_threshold" name="mileage_threshold" inputmode="decimal" value="{{ form.get('mileage_threshold','') }}" placeholder="e.g. 30"></div>
+    <div class="grid three">
+      {% for key, label in pay_labels.items() %}
+      <div><label for="{{ key }}">{{ label }} ($)</label><input id="{{ key }}" name="{{ key }}" inputmode="decimal" value="{{ form.get(key,'') }}"
+        {% if key == 'base_pay' %}placeholder="e.g. 250" required{% else %}placeholder="Same as section pay"{% endif %}></div>
+      {% endfor %}
       <div><label for="response_deadline_days">Days to reply</label><input id="response_deadline_days" name="response_deadline_days" type="number" min="1" value="{{ form.get('response_deadline_days','3') }}"></div>
     </div>
-    <p class="hint">Pay is for the whole set of services. Distance is estimated one way from each player's home zip.</p>
+    <p class="hint">Fees are for the whole set of services. A player's position and core membership are on the Players page.
+      {% if editing %}Travel: {{ concert.mileage_rate|money }} a mile{% else %}Travel: {{ pay_settings.MILEAGE_RATE|money }} a mile{% endif %}
+      {%- set lo = (concert.mileage_threshold if editing else pay_settings.MILEAGE_MIN) %}{% set hi = (concert.mileage_max if editing else pay_settings.MILEAGE_MAX) %}
+      {%- if lo or hi %}, {% if lo %}over {{ lo|int }} miles{% endif %}{% if lo and hi %}, {% endif %}{% if hi %}up to {{ hi|int }} miles{% endif %}{% endif %}
+      {%- if not editing %} (<a href="{{ url_for('admin.settings_page') }}#pay">change it in Settings</a>){% endif %}. Doubling, tripling and cartage are added on the concert's Payroll page.</p>
   </div>
   {% endif %}
 
@@ -148,6 +156,7 @@
     <a class="btn quiet" href="{{ url_for('admin.concert', concert_id=concert.id) }}">Cancel</a>
     {% else %}
     <button class="btn lg" name="action" value="create">Create and send invitations</button>
+    <button class="btn secondary lg" name="action" value="draft" title="Save the concert without emailing anyone. Send the invitations from the concert page when you're ready.">Save without sending</button>
     <a class="btn quiet" href="{{ url_for('admin.concerts') }}">Cancel</a>
     {% endif %}
   </div>

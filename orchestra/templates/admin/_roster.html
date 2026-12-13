@@ -7,7 +7,13 @@
   <span><b class="num">{{ tot_pen }}</b> waiting</span>
   <span><b class="num">{{ payroll|money }}</b> payroll</span>
   {% if tot_short %}<span class="err"><b class="num" style="color:inherit">{{ tot_short }}</b> can't be filled</span>{% endif %}
+  {% if reply_check and reply_check.error %}
+  <span class="err small" style="margin-left:auto" title="{{ reply_check.error }}">Couldn't read Gmail for replies. Trying again every {{ reply_check.every }} seconds.</span>
+  {% elif reply_check %}
+  <span class="live small" style="margin-left:auto" title="While the app is open, replies are read and the next players invited automatically">Replies checked {{ reply_check.when }} · automatically every {{ reply_check.every }} seconds</span>
+  {% else %}
   <span class="live small" style="margin-left:auto">Updated {{ now|shortdt }}</span>
+  {% endif %}
 </div>
 
 {% for sec in sections %}
@@ -34,8 +40,8 @@
   {% for inv, pay in sec.accepted %}
   <div class="p">
     <span class="dot ok" title="Accepted"></span><span class="rk">{{ inv.player.priority_rank }}</span>
-    <span class="who">{{ inv.player.name }}</span>
-    <span class="meta num">{{ pay.total|money }}{% if pay.mileage_pay > 0 %} incl. {{ pay.mileage_pay|money }} mileage{% endif %}{% if not pay.distance_known %} · no zip{% endif %}</span>
+    <span class="who">{{ inv.player.name }}{% if pay.position != 'section' %} <span class="pill info">{{ pay.position_label }}</span>{% elif pay.core %} <span class="pill muted">core</span>{% endif %}</span>
+    <span class="meta num">{{ pay.total|money }}{% if pay.mileage_pay > 0 %} incl. {{ pay.mileage_pay|money }} mileage{% endif %}{% if pay.extras > 0 %} and {{ pay.extras|money }} {{ 'doubling/cartage' if pay.doubling_pay and pay.cartage_pay else ('cartage' if pay.cartage_pay else ('tripling' if pay.doubling == 3 else 'doubling')) }}{% endif %}{% if not pay.distance_known %} · no address or zip{% elif pay.miles_source == 'estimate' %} <span class="faint" title="From the zip code. Add a home address on the Players page for real driving miles.">· est.</span>{% endif %}</span>
     <span class="side">accepted {{ inv.responded_at|shortdt }}</span>
   </div>
   {% endfor %}
@@ -64,7 +70,7 @@
   {% endfor %}
 
   {% if not sec.accepted and not sec.pending %}
-  <div class="p"><span class="meta">Nobody invited{% if not sec.next %}: nobody on the {{ slot.instrument }} list{% endif %}.</span></div>
+  <div class="p"><span class="meta">{% if concert.draft %}Not sent yet{% else %}Nobody invited{% endif %}{% if not sec.next %}: nobody on the {{ slot.instrument }} list{% endif %}.</span></div>
   {% endif %}
 
   <div class="foot">

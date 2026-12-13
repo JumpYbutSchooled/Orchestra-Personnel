@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from datetime import datetime, timedelta
 
 from flask import current_app
@@ -22,6 +23,9 @@ from .models import InboxItem, Invitation, InvitationStatus as S
 
 log = logging.getLogger(__name__)
 
+# The scheduler and the Check now buttons can read the inbox at the same moment: one at a time.
+_inbox_lock = threading.Lock()
+
 ACCEPT_WORDS = [
     r"yes", r"yep", r"yeah", r"yup", r"accept(?:ed|ing)?", r"i'?m in", r"count me in",
     r"i can(?!'t|not| not)(?: do it| make it| play)?", r"(?<!not )(?<!n't be )available", r"sure", r"absolutely", r"definitely", r"happy to", r"glad to", r"of course",
@@ -32,12 +36,18 @@ DECLINE_WORDS = [
     r"unavailable", r"won'?t be able", r"have to pass", r"i'?ll pass", r"pass", r"regret(?:fully)?",
     r"not able", r"busy", r"conflict", r"out of town",
 ]
+# Hedging: a reply with one of these is never read as a yes ("Not sure yet, let me check").
+UNSURE = [r"not sure", r"unsure", r"maybe", r"might", r"perhaps", r"possibly", r"probably", r"tentative(?:ly)?",
+          r"let me check", r"(?:i'?ll|i will|will) (?:let you know|get back|check|confirm|see)",
+          r"not (?:yet )?(?:certain|confirmed|definite)", r"not yet", r"(?:still )?checking", r"hopefully",
+          r"i think so", r"if i can"]
 NEUTRALIZE = [r"no problem", r"no worries", r"not a problem", r"no doubt", r"can'?t wait",
               r"can'?t miss", r"wouldn'?t miss", r"not available\?"]
 
 _ACCEPT_RE = re.compile(r"\b(" + "|".join(ACCEPT_WORDS) + r")\b", re.I)
 _DECLINE_RE = re.compile(r"\b(" + "|".join(DECLINE_WORDS) + r")\b", re.I)
 _NEUTRAL_RE = re.compile(r"\b(" + "|".join(NEUTRALIZE) + r")\b", re.I)
+_UNSURE_RE = re.compile(r"\b(" + "|".join(UNSURE) + r")\b", re.I)
 _QUOTE_START = re.compile(
     r"^(on .+wrote:?|-+\s*original message\s*-+|from:\s.+|sent from my .+|get outlook for .+|_{5,})\s*$", re.I)
 
@@ -71,7 +81,7 @@ def classify(m: InboundEmail) -> str:
     head = " ".join(typed.split("\n")[:4])[:400]
     head = _NEUTRAL_RE.sub(" ", head)
     yes, no = bool(_ACCEPT_RE.search(head)), bool(_DECLINE_RE.search(head))
-    if yes and not no:
+    if yes and not no and not _UNSURE_RE.search(head):
         return "accept"
     if no and not yes:
         return "decline"
@@ -176,7 +186,11 @@ def inbox_enabled() -> bool:
 
 def check_inbox(now: datetime | None = None) -> dict:
     """Read new replies and apply them. Raises EmailError if Gmail can't be read."""
-    now = now or utcnow()
+    with _inbox_lock:
+        return _check_inbox(now or utcnow())
+
+
+def _check_inbox(now: datetime) -> dict:
     inbox = current_app.extensions["orchestra"].inbox()
     validity = settings.get_state("INBOX_UIDVALIDITY")
     last = settings.get_state("INBOX_LAST_UID")

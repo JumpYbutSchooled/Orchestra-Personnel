@@ -9,7 +9,7 @@ from . import settings
 from .emails import EmailMessage
 from .instrumentation import count_for
 from .models import Invitation
-from .pay import compensation
+from .pay import for_invitation
 
 
 def _base_url() -> str:
@@ -64,7 +64,7 @@ def _context(inv: Invitation) -> dict:
         "program": program(concert, inv.slot.instrument),
         "contacts": settings.contacts(),
         "venue_line": ", ".join(x for x in (concert.venue_name, concert.venue_address) if x),
-        "pay": compensation(concert, inv.player, current_app.extensions["orchestra"].locator),
+        "pay": for_invitation(inv, current_app.extensions["orchestra"].locator),
         "org_name": cfg["ORG_NAME"],
         "signature": cfg.get("SENDER_NAME") or cfg["ORG_NAME"],
         "reply_mode": cfg.get("REPLY_MODE", "email"),

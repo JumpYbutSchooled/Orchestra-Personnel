@@ -40,6 +40,9 @@ def start_scheduler(app):
     from . import player_file      # the live players file: cheap (a stat) unless it changed
     sched.add_job(player_file.poll, "interval", args=[app], seconds=app.config["PLAYERS_FILE_POLL_SECONDS"],
                   max_instances=1, coalesce=True, id="orchestra-players-file")
+    from . import routing          # driving miles for mileage pay: looks up new addresses in the background
+    sched.add_job(routing.run_job, "interval", args=[app], seconds=60, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(), id="orchestra-routes")
     sched.start()
     log.info("scheduler started (every %ss)", app.config["SCHEDULER_INTERVAL_SECONDS"])
     return sched

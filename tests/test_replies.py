@@ -80,6 +80,12 @@ def by_rank(db, concert, rank):
     ("Re: Winter Gala", "Yes but sorry I can't do the dress rehearsal", "unclear"),
     ("Re: Winter Gala", "", "unclear"),
     ("Re: Winter Gala", "> Yes quoted only", "unclear"),
+    ("Re: Winter Gala", "Not sure yet, let me check", "unclear"),
+    ("Re: Winter Gala", "Sure, I'll let you know once I check my calendar", "unclear"),
+    ("Re: Winter Gala", "Maybe! I think I'm available", "unclear"),
+    ("Re: Winter Gala", "Probably yes", "unclear"),
+    ("Re: Winter Gala", "Sure thing, see you there", "accept"),
+    ("Re: Winter Gala", "No, maybe next time", "decline"),
     ("Automatic reply: Winter Gala", "I'm away until Monday", "auto_reply"),
 ])
 def test_classify(subject, text, expected):

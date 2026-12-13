@@ -8,7 +8,9 @@ ready-to-send reply) or by just replying "yes" or "no".
 - Replies are read from the Gmail inbox. Accept → on the roster and a confirmation email. Decline or no
   reply by the deadline → the next player on that list is emailed.
 - It never over-invites: for every instrument, accepted + waiting ≤ needed.
-- Pay = base + mileage rate × (miles from the player's home zip to the venue − threshold).
+- Pay = a fee for the player's position (section, core section, principal, associate concertmaster,
+  concertmaster) + travel (driving miles from their home address, between a minimum and maximum) +
+  doubling/tripling + cartage.
 - Excel: keep the player list in a live .xlsx file that stays in step with the app both ways; export rosters and payroll to .xlsx.
 
 ## Install
@@ -16,6 +18,8 @@ ready-to-send reply) or by just replying "yes" or "no".
 **From the installer** (on a normal 64-bit Windows 10/11 PC): download
 [Orchestra Personnel Setup.exe](https://github.com/JumpYbutSchooled/Orchestra-Personnel/releases/latest/download/Orchestra.Personnel.Setup.exe)
 (always the newest version) and run it.
+If an older version is already installed, the installer finds it, closes it if it's open, and replaces it.
+Players, concerts and settings are kept.
 
 **Updates are automatic.** The installed app checks this repo's latest release at start-up and every
 6 hours, downloads a newer installer in the background, and shows *Version x is ready* with a
@@ -49,8 +53,21 @@ and uninstalling. Settings → *Download a backup* saves a copy of the database.
    have invitation history, sets them inactive). An emptied sheet is ignored. Rows with mistakes are
    listed on the page and left alone. Your own extra columns (Phone, Notes...) stay with each player.
    *Unlink* stops syncing and deletes nothing. *Import a file once* is still there for a one-off import.
-3. **Settings → Contacts**: the people listed at the bottom of every email.
-4. **Concerts → New concert**: the form has these sections:
+   Each player can have a home address (for real driving miles), a **Core member** tick, and a
+   position. Rank 1 is asked first. Typing a rank that's already taken moves that player and the ones
+   below down one. If two players still share a rank (from a file, say), the Players page points it out
+   and the one added first is asked first.
+3. **Settings → Pay**: the travel rate per mile, minimum and maximum miles, whether to pay only the
+   miles over the minimum or every mile, one way or round trip, and the doubling, tripling and cartage
+   amounts (plus which instruments get cartage automatically). Travel terms are copied into each new
+   concert, so changing them later doesn't change concerts already made.
+   **Settings → Driving distance**: with no key, addresses are looked up with the US Census Bureau's
+   free address finder and routed with OpenStreetMap (the public OSRM server). With a Google Maps API
+   key (Routes API; needs a Google billing account) Google is used instead. Results are saved, looked up
+   in the background about once a second, and only addresses are sent. Until a player's route is known,
+   or if they have no address, mileage is estimated from the zip code and marked *est.*
+4. **Settings → Contacts**: the people listed at the bottom of every email.
+5. **Concerts → New concert**: the form has these sections:
    - a message to players
    - the venue
    - the repertoire, each piece with an optional instrumentation code
@@ -58,12 +75,21 @@ and uninstalling. Settings → *Download a backup* saves a copy of the database.
    - links
    - the players needed: type a code like `2 2 2 2 - 4 3 3 1 - timp+2, piano, strings 10 8 6 6 5`
      and the counts fill in; leave it blank to use the most any piece needs
+   - pay: section pay (not core), section pay (core), principal, associate concertmaster and
+     concertmaster. Rates left blank are the same as section pay.
 
-   Invitations go out as soon as you save. *Send me a test copy*, on this form and on *Edit details*, emails you the invitation the first player on the list would get, marked TEST, without creating or saving anything. Each player's email says, piece by piece, whether
+   *Create and send invitations* emails the top of each list straight away. *Save without sending* keeps
+   it as a draft: nobody is invited until you press *Send invitations* on the concert page, and its pay can
+   still be changed. *Send me a test copy*, on this form and on *Edit details*, emails you the invitation the first player on the list would get, marked TEST, without creating or saving anything. Each player's email says, piece by piece, whether
    their instrument plays. *Edit details* changes the program, schedule, links and message
    later; nothing is re-sent. *Email an update* sends a message (rehearsal order, parking...) to confirmed players and/or those still deciding, optionally for one instrument, with the full details below it. Players still deciding also get the Yes/No buttons. *Send me a test copy* emails you exactly what one of them will get, marked TEST, before you send it to everyone. Failed copies are retried automatically and listed on the concert page. In Test mode, *Test emails* shows each email the way players will see it.
+   *Payroll* (on the concert page) lists each confirmed player's fee, travel and extras. There you can
+   change a player's position for that concert, choose doubling or tripling, tick cartage, and
+   *Save and export to Excel*.
+   *Delete* (on the concert page) removes a concert with its roster, invitations and updates after asking
+   first. Nobody is emailed, so send an update first if players need to know it's cancelled.
 
-Replies are read every 2 minutes **while the program is open**. If it was closed, replies that
+Replies are read every 30 seconds **while the program is open**, and a decline invites the next player straight away (*Check now* only makes it happen sooner). If it was closed, replies that
 arrived before their deadline still count when you open it again. Invitations only expire after
 the inbox has been read successfully. Replies the program can't understand (or that come from a
 different address, or that look like a cancellation) wait under **Inbox** for you to decide.
@@ -98,7 +124,7 @@ To release a new version:
 3. Commit, then run `packaging\release.bat`. It pushes and creates the GitHub release `v<version>` with
    the installer attached. Every installed copy then updates itself.
 
-The updater (`orchestra/updater.py`) runs only in the installed app. The installer waits for the app to
+The updater (`orchestra/updater.py`) runs only in the installed app. The silent installer waits for the app to
 close (it's started by the app itself), and `/RELAUNCH=1` reopens the app afterwards.
 Database columns added in a new version are added to existing databases automatically (`models.ensure_schema`).
 
@@ -126,7 +152,11 @@ The same code still runs as a hosted web app (`wsgi.py`) with web Accept/Decline
   also in the email's Message-ID, so a reply is matched even if the player edits the subject.
 - **Bounces** (a bad address) pass the spot to the next player. **Out-of-office** replies are ignored.
 - **Email setup problems** (no/wrong app password) never give a player's spot away; sends retry until it's fixed.
-- **Distance** is the straight-line distance between zip centroids × road factor (default 1.2), one way.
+- **Distance** is the driving distance from the player's address to the venue address (`orchestra/routing.py`,
+  cached in the DistanceCache table and refreshed by a background job every 60 s). Without an address, or
+  until the route is known, it's the straight-line distance between zip centroids × road factor (default 1.2).
+- **Pay** is worked out in `orchestra/pay.py`. Per-concert changes made on the Payroll page (position,
+  doubling, cartage) are stored on the invitation.
 
 ## Tests
 
