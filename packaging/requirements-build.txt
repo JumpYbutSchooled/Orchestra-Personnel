@@ -1,1 +1,0 @@
-pillow  # only for make_icon.py (redraws app.ico)

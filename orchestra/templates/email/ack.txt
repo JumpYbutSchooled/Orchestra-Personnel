@@ -1,9 +1,0 @@
-Hi {{ player.name.split()[0] }},
-
-{% if kind == 'late' -%}
-Thanks for your reply about {{ concert.name }} on {{ concert.date|longdate }}. Unfortunately it arrived after the reply deadline, so the spot has already been offered to the next player on the list. We hope to see you next time.
-{%- else -%}
-Thanks for letting us know you can't play {{ concert.name }} on {{ concert.date|longdate }}. We hope to see you next time.
-{%- endif %}
-
-{{ signature }}
